@@ -422,6 +422,7 @@ export function useFileManager(serial: Ref<string>) {
       )
       finishTask(taskId, result.failed ? 'failed' : 'completed')
       await load()
+      return result
     } catch (cause) {
       finishTask(taskId, 'failed', errorText(cause))
       toast.error(`上传失败：${errorText(cause)}`)

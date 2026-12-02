@@ -11,9 +11,10 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { installAPKSet, installError } from '@/services/workbench'
-import { formatBytes } from '@/services/files'
+import { describeInstallError, installAPKSet } from '@/services/workbench'
+import { formatBytes, type InstallFailure } from '@/services/files'
 import { cn } from '@/lib/utils'
+import InstallFailureDialog from './InstallFailureDialog.vue'
 import WindowFrame from './WindowFrame.vue'
 
 const open = defineModel<boolean>('open', { required: true })
@@ -21,18 +22,21 @@ const props = defineProps<{ serial: string; deviceName: string }>()
 const emit = defineEmits<{ installed: [] }>()
 
 const picker = ref<HTMLInputElement>()
+const chooseButton = ref<InstanceType<typeof Button>>()
 const apks = ref<File[]>([])
 const apk = computed(() => apks.value[0] || null)
-const results = ref<{ name: string; ok: boolean; message: string }[]>([])
 const installing = ref(false)
 const installed = ref(false)
 const status = ref('')
 const error = ref('')
+const failures = ref<InstallFailure[]>([])
+const failureOpen = ref(false)
 const dragDepth = ref(0)
 const dragging = computed(() => dragDepth.value > 0)
 let generation = 0
 watch([() => props.serial, open], () => {
   generation++
+  failureOpen.value = false
 })
 onBeforeUnmount(() => {
   generation++
@@ -45,16 +49,22 @@ watch(open, (visible) => {
 
 function reset() {
   apks.value = []
-  results.value = []
   installed.value = false
   status.value = ''
   error.value = ''
+  failureOpen.value = false
   dragDepth.value = 0
   if (picker.value) picker.value.value = ''
 }
 
 function close() {
-  if (!installing.value) open.value = false
+  if (!installing.value && !failureOpen.value) open.value = false
+}
+
+function restoreFocus(event: Event) {
+  if (!open.value) return
+  event.preventDefault()
+  chooseButton.value?.$el.focus({ preventScroll: true })
 }
 
 function choose(files: File[]) {
@@ -62,7 +72,6 @@ function choose(files: File[]) {
   if (picker.value) picker.value.value = ''
   installed.value = false
   status.value = ''
-  results.value = []
   error.value = ''
   const file = files[0]
   if (!file) return
@@ -103,27 +112,18 @@ async function install() {
   installing.value = true
   installed.value = false
   error.value = ''
-  results.value = []
   try {
-    try {
-      await installAPKSet(target, [file], { downgrade: false, test: false }, (message) => {
-        if (active()) status.value = message
-      })
-      if (!active()) return
-      results.value.push({ name: file.name, ok: true, message: '安装成功' })
-    } catch (cause) {
-      if (!active()) return
-      results.value.push({ name: file.name, ok: false, message: installError(cause) })
-    }
+    await installAPKSet(target, [file], { downgrade: false, test: false }, (message) => {
+      if (active()) status.value = message
+    })
     if (!active()) return
-    installed.value = results.value[0]?.ok === true
-    status.value = installed.value ? '安装完成' : '安装失败'
-    error.value = installed.value ? '' : (results.value[0]?.message ?? '安装失败')
-    if (installed.value) {
-      emit('installed')
-      toast.success('应用安装成功')
-    }
-    if (error.value) toast.error('应用安装失败')
+    installed.value = true
+    emit('installed')
+    toast.success('应用安装成功')
+  } catch (cause) {
+    if (!active()) return
+    failures.value = [describeInstallError(cause)]
+    failureOpen.value = true
   } finally {
     installing.value = false
     if (!active()) reset()
@@ -152,7 +152,7 @@ async function install() {
     }"
     data-testid="installer-window"
     role="dialog"
-    :close-on-escape="!installing"
+    :close-on-escape="!installing && !failureOpen"
     @close="close"
   >
     <h2 class="sr-only">安装应用</h2>
@@ -213,16 +213,14 @@ async function install() {
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent v-if="!installing">
-          <Button variant="outline" @click="picker?.click()">
+          <Button ref="chooseButton" variant="outline" @click="picker?.click()">
             <Upload data-icon="inline-start" />
             {{ apk ? '重新选择' : '选择 APK' }}
           </Button>
         </EmptyContent>
       </Empty>
-      <ul v-if="results.length" class="text-sm flex flex-col gap-1" aria-label="安装结果">
-        <li v-for="(result, i) in results" :key="i">
-          {{ result.ok ? '✓' : '×' }} {{ result.name }} · {{ result.ok ? '安装成功' : '安装失败' }}
-        </li>
+      <ul v-if="installed" class="text-sm flex flex-col gap-1" aria-label="安装结果">
+        <li>✓ {{ apk?.name }} · 安装成功</li>
       </ul>
       <p v-if="error" class="text-destructive text-sm whitespace-pre-wrap" role="alert">
         {{ error }}
@@ -230,4 +228,10 @@ async function install() {
     </div>
     </WindowFrame>
   </Transition>
+
+  <InstallFailureDialog
+    v-model:open="failureOpen"
+    :failures="failures"
+    @close-auto-focus="restoreFocus"
+  />
 </template>

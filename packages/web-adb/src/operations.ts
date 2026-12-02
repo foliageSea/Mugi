@@ -361,6 +361,75 @@ export function installError(error: unknown) {
   return reason ? `${reason}\n${text}` : text
 }
 
+const androidVersions: Partial<Record<string, string>> = {
+  21: '5.0',
+  22: '5.1',
+  23: '6.0',
+  24: '7.0',
+  25: '7.1',
+  26: '8.0',
+  27: '8.1',
+  28: '9',
+  29: '10',
+  30: '11',
+  31: '12',
+  32: '12L',
+  33: '13',
+  34: '14',
+  35: '15',
+  36: '16',
+}
+
+function androidVersion(api: string) {
+  const version = androidVersions[api]
+  return version ? `Android ${version}（API ${api}）` : `Android API ${api}`
+}
+
+export function describeInstallError(error: unknown) {
+  const details = (error instanceof Error ? error.message : String(error ?? '')).trim()
+  const code = details.match(/\b(INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z0-9_]+)\b/)?.[1]
+  let summary: string
+  switch (code) {
+    case 'INSTALL_FAILED_OLDER_SDK': {
+      const versions = details.match(
+        /requires newer sdk version\s*#?(\d+)\s*\(current version is\s*#?(\d+)\)/i,
+      )
+      const reason = versions
+        ? `此 APK 需要 ${androidVersion(versions[1]!)}或更高版本，当前设备为 ${androidVersion(versions[2]!)}。`
+        : '设备 Android 版本低于应用要求。'
+      summary = `${reason}请换用兼容当前设备的 APK，或升级系统后再试。`
+      break
+    }
+    case 'INSTALL_FAILED_UPDATE_INCOMPATIBLE':
+      summary = '安装包签名与已安装的应用不一致。请换用相同签名的 APK。'
+      break
+    case 'INSTALL_FAILED_VERSION_DOWNGRADE':
+      summary = '此 APK 比已安装的应用版本旧。请换用相同或更高版本的 APK。'
+      break
+    case 'INSTALL_FAILED_INSUFFICIENT_STORAGE':
+      summary = '设备存储空间不足。请释放一些空间后再试。'
+      break
+    case 'INSTALL_FAILED_NO_MATCHING_ABIS':
+      summary = '此 APK 不支持设备的 CPU 架构。请换用兼容的 APK。'
+      break
+    case 'INSTALL_FAILED_TEST_ONLY':
+      summary = '此 APK 仅用于测试。请换用正式发布的 APK。'
+      break
+    case 'INSTALL_FAILED_MISSING_SPLIT':
+      summary = '此 APK 缺少必要的分包。请换用完整的单文件 APK。'
+      break
+    case 'INSTALL_FAILED_USER_RESTRICTED':
+      summary = '设备限制了应用安装。请查看手机上的安装授权提示或设备设置。'
+      break
+    default:
+      summary =
+        code?.startsWith('INSTALL_PARSE_FAILED_') || code === 'INSTALL_FAILED_INVALID_APK'
+          ? '无法解析此 APK。请重新下载安装包后再试。'
+          : '请确认设备仍已连接，再重新选择 APK 安装。'
+  }
+  return { summary, details }
+}
+
 export async function installAPKSet(
   usb: WebUsbConnection,
   files: File[],

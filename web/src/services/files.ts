@@ -1,5 +1,8 @@
 import { toast } from 'vue-sonner'
+import { describeInstallError } from '@mugi/web-adb'
 import { api, errorText, type TransferProgress } from './api'
+
+export type InstallFailure = ReturnType<typeof describeInstallError> & { name?: string }
 
 export interface UploadProgress extends TransferProgress {
   fileName: string
@@ -18,6 +21,7 @@ export async function uploadFiles(
   let uploaded = 0
   let installed = 0
   let failed = 0
+  const installFailures: InstallFailure[] = []
   for (const [index, file] of files.entries()) {
     const apk = file.name.toLowerCase().endsWith('.apk')
     progress(`${apk ? '正在安装' : '正在发送'} ${file.name} · ${index + 1}/${files.length}`)
@@ -34,13 +38,14 @@ export async function uploadFiles(
       else uploaded++
     } catch (error) {
       failed++
-      toast.error(`${apk ? '安装' : '发送'} ${file.name} 失败：${errorText(error)}`)
+      if (apk) installFailures.push({ name: file.name, ...describeInstallError(error) })
+      else toast.error(`发送 ${file.name} 失败：${errorText(error)}`)
     }
   }
   progress('')
   if (uploaded) toast.success(`已发送 ${uploaded} 个文件到手机`)
   if (installed) toast.success(`已安装 ${installed} 个应用`)
-  return { uploaded, installed, failed }
+  return { uploaded, installed, failed, installFailures }
 }
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`

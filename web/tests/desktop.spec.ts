@@ -1713,20 +1713,19 @@ test('app installer validates and installs an APK, then refreshes the launcher',
     buffer: Buffer.from('not an apk'),
   })
   await expect(page.getByRole('alert')).toContainText('请选择扩展名为 .apk')
-  await expect(page.getByRole('button', { name: '安装', exact: true })).toBeDisabled()
+  await expect(installer.getByRole('button', { name: '选择 APK', exact: true })).toBeEnabled()
+  expect(state.uploads).toHaveLength(0)
 
   await picker.setInputFiles({
     name: 'mugi-demo.apk',
     mimeType: 'application/vnd.android.package-archive',
     buffer: Buffer.from('test apk'),
   })
-  await expect(page.getByText('mugi-demo.apk', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '安装', exact: true }).click()
-  await expect(page.getByText('应用安装成功')).toBeVisible()
+  await expect(installer.getByText('应用安装成功', { exact: true })).toBeVisible()
   expect(state.uploads.at(-1)).toBe('/api/devices/phone-a/install')
   await expect.poll(() => state.appReads).toBeGreaterThan(initialAppReads)
 
-  await page.getByRole('button', { name: '完成', exact: true }).click()
+  await installer.getByRole('button', { name: '关闭应用安装器', exact: true }).click()
   await expect(page.getByRole('heading', { name: '安装应用' })).toHaveCount(0)
 })
 
@@ -2163,6 +2162,31 @@ test('window file drops target their own device after device selection changes',
   await page.locator('.mirror-screen').dispatchEvent('drop', { dataTransfer: data })
   await expect.poll(() => state.uploads.length).toBe(1)
   expect(state.uploads[0]).toBe('/api/devices/phone-a/push')
+})
+
+test('dropping an APK on a mirror shows its installation failure in a dialog', async ({ page }) => {
+  await backend(page)
+  const error = 'Failure [INSTALL_FAILED_OLDER_SDK]'
+  await page.route('**/api/devices/phone-a/install', (route) =>
+    route.fulfill({ status: 502, json: { error } }),
+  )
+  await page.getByRole('button', { name: '镜像屏幕', exact: true }).first().click()
+  const screen = page.locator('.mirror-screen')
+  const data = await page.evaluateHandle(() => {
+    const dt = new DataTransfer()
+    dt.items.add(new File(['APK'], 'demo.apk'))
+    return dt
+  })
+  await screen.dispatchEvent('drop', { dataTransfer: data })
+
+  const dialog = page.getByRole('dialog', { name: '安装失败', exact: true })
+  await expect(dialog).toContainText('demo.apk')
+  await expect(dialog).toContainText('设备 Android 版本低于应用要求')
+  await expect(dialog.locator('pre')).toBeHidden()
+  await expect(page.locator('[data-sonner-toast]').filter({ hasText: /安装 demo.apk 失败/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(screen.locator('canvas')).toBeFocused()
 })
 
 test('launcher fits a mobile viewport and Escape returns focus', async ({ page }) => {

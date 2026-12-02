@@ -988,36 +988,121 @@ test('installer title is text-only at desktop and narrow widths', async ({ page 
   }
 })
 
-test('installer handles batch errors without blocking later APKs and split options', async ({
+test('installer shows a concise SDK error and folds the ADB log on a narrow screen', async ({
   page,
 }) => {
   const { uploads } = await setup(page)
-  let attempts = 0
-  await page.route('**/api/devices/phone/install', async (route) => {
-    attempts++
-    await route.fulfill(
-      attempts === 1
-        ? { status: 502, json: { error: 'INSTALL_FAILED_NO_MATCHING_ABIS' } }
-        : { json: { output: 'Success' } },
-    )
-  })
+  const error = `安装失败: exit status 1: Performing Streamed Install
+adb.exe: failed to install C:\\Users\\test\\AppData\\Local\\Temp\\mugi-install.apk:
+Failure [INSTALL_FAILED_OLDER_SDK: Failed parse during installPackageLI:
+/data/app/vmdl1469213600.tmp/base.apk: Requires newer sdk version #26 (current version is #25)]`
+  await page.route(
+    '**/api/devices/phone/install',
+    (route) => route.fulfill({ status: 502, json: { error } }),
+    { times: 1 },
+  )
   await page.getByRole('button', { name: '安装应用', exact: true }).click()
-  const files = ['base.apk', 'split.apk'].map((name) => ({
-    name,
+  const installer = page.getByTestId('installer-window')
+  const picker = installer.getByLabel('选择 APK 文件')
+  await picker.setInputFiles({
+    name: 'Display-7.76.1.apk',
     mimeType: 'application/vnd.android.package-archive',
     buffer: Buffer.from('APK'),
-  }))
-  await page.getByLabel('选择 APK 文件').setInputFiles(files)
-  await page.getByRole('button', { name: '安装', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('CPU 架构')
-  expect(attempts).toBe(2)
-  await expect(page.getByLabel('安装结果')).toContainText('split.apk · 安装成功')
-  await page.getByRole('button', { name: '同一应用的分包' }).click()
-  await page.getByRole('switch', { name: '允许降级（设备可能限制）' }).click()
-  await page.getByRole('button', { name: '安装', exact: true }).click()
-  await expect(page.getByText('应用安装成功')).toBeVisible()
+  })
+  const dialog = page.getByRole('dialog', { name: '安装失败', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('需要 Android 8.0（API 26）或更高版本')
+  await expect(dialog).toContainText('当前设备为 Android 7.1（API 25）')
+  const log = dialog.locator('pre')
+  await expect(log).toBeHidden()
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+
+  await page.setViewportSize({ width: 375, height: 800 })
+  await dialog.getByText('技术详情', { exact: true }).click()
+  await expect(log).toBeVisible()
+  await expect(log).toContainText(error)
+  await expectNoHorizontalOverflow(dialog)
+  await expectNoHorizontalOverflow(log)
+  await dialog.getByRole('button', { name: '确定', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(installer.getByRole('button', { name: '重新选择' })).toBeFocused()
+
+  await picker.setInputFiles({
+    name: 'compatible.apk',
+    mimeType: 'application/vnd.android.package-archive',
+    buffer: Buffer.from('APK'),
+  })
+  await expect(installer.getByText('应用安装成功', { exact: true })).toBeVisible()
   expect(uploads).toHaveLength(1)
-  expect(uploads[0]).toContain('base.apk')
-  expect(uploads[0]).toContain('split.apk')
-  expect(uploads[0]).toContain('name="downgrade"\r\n\r\ntrue')
+  expect(uploads[0]).toContain('compatible.apk')
+})
+
+test('installer keeps file validation inline and falls back for unknown install errors', async ({
+  page,
+}) => {
+  await setup(page)
+  await page.route('**/api/devices/phone/install', (route) =>
+    route.fulfill({ status: 502, json: { error: 'adb.exe: connection reset' } }),
+  )
+  await page.getByRole('button', { name: '安装应用', exact: true }).click()
+  const installer = page.getByTestId('installer-window')
+  const picker = installer.getByLabel('选择 APK 文件')
+  const dialog = page.getByRole('dialog', { name: '安装失败', exact: true })
+  await picker.setInputFiles({
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('APK'),
+  })
+  await expect(installer.getByRole('alert')).toContainText('请选择扩展名为 .apk')
+  await expect(dialog).toBeHidden()
+  await picker.setInputFiles({
+    name: 'demo.apk',
+    mimeType: 'application/vnd.android.package-archive',
+    buffer: Buffer.from('APK'),
+  })
+  await expect(dialog).toContainText('请确认设备仍已连接，再重新选择 APK 安装。')
+  await expect(dialog.locator('pre')).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(installer).toBeVisible()
+})
+
+test('file manager reports APK failures once after finishing the upload batch', async ({
+  page,
+}) => {
+  const { uploads } = await setup(page)
+  const errors = ['INSTALL_FAILED_NO_MATCHING_ABIS', 'INSTALL_FAILED_INSUFFICIENT_STORAGE']
+  let attempts = 0
+  await page.route(
+    '**/api/devices/phone/install',
+    (route) => route.fulfill({ status: 502, json: { error: errors[attempts++] } }),
+    { times: errors.length },
+  )
+  await page.getByRole('button', { name: '文件管理器', exact: true }).click()
+  const manager = page.getByTestId('file-manager-window')
+  await manager.getByLabel('选择上传文件').setInputFiles(
+    ['architecture.apk', 'storage.apk', 'compatible.apk'].map((name) => ({
+      name,
+      mimeType: 'application/vnd.android.package-archive',
+      buffer: Buffer.from('APK'),
+    })),
+  )
+
+  const dialog = page.getByRole('dialog', { name: '安装失败', exact: true })
+  await expect(dialog).toHaveCount(1)
+  await expect(dialog).toContainText('2 个 APK 未能安装')
+  await expect(dialog).toContainText('architecture.apk')
+  await expect(dialog).toContainText('CPU 架构')
+  await expect(dialog).toContainText('storage.apk')
+  await expect(dialog).toContainText('存储空间不足')
+  expect(uploads).toHaveLength(1)
+  expect(uploads[0]).toContain('compatible.apk')
+  await expect(dialog.locator('pre:visible')).toHaveCount(0)
+  await dialog.getByText('技术详情', { exact: true }).first().click()
+  await expect(dialog.locator('pre:visible')).toHaveText(errors[0]!)
+  await expect(
+    page.locator('[data-sonner-toast]').filter({ hasText: /INSTALL_FAILED/ }),
+  ).toHaveCount(0)
+  await dialog.getByRole('button', { name: '确定', exact: true }).click()
+  await expect(manager.getByRole('button', { name: '上传', exact: true })).toBeFocused()
 })

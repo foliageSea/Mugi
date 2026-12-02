@@ -41,10 +41,11 @@ import {
 import { useScreenOff } from '@/composables/useScreenOff'
 import { useCastSettings } from '@/composables/useCastSettings'
 import { errorText } from '@/services/api'
-import { uploadFiles } from '@/services/files'
+import { uploadFiles, type InstallFailure } from '@/services/files'
 import { downloadBlob } from '@/services/workbench'
 import WindowFrame from './WindowFrame.vue'
 import ConfirmOperation from './ConfirmOperation.vue'
+import InstallFailureDialog from './InstallFailureDialog.vue'
 import type { DesktopWindow, SessionInfo } from '@/types'
 const props = defineProps<{
   window: DesktopWindow
@@ -68,6 +69,8 @@ let currentInfo = info
 const clipboardToastId = `clipboard-${info.id}`
 const appPackage = info.opts.mode === 'display' ? info.opts.startApp : ''
 const restartOpen = ref(false)
+const installFailures = ref<InstallFailure[]>([])
+const installFailureOpen = ref(false)
 const ratio = ref(info.opts.width && info.opts.height ? info.opts.width / info.opts.height : 9 / 16)
 function updateRatio(width: number, height: number) {
   if (width > 0 && height > 0 && Math.abs(width / height - ratio.value) >= 0.0001)
@@ -243,8 +246,8 @@ async function fullscreen() {
 }
 async function drop(event: DragEvent) {
   draggingFile.value = 0
-  if (progress.value) return
-  await uploadFiles(
+  if (progress.value || installFailureOpen.value || closing.value) return
+  const result = await uploadFiles(
     info.serial,
     '/sdcard/Download',
     Array.from(event.dataTransfer?.files || []),
@@ -253,6 +256,15 @@ async function drop(event: DragEvent) {
     },
     (path) => send(ControlEncoder.scanFile(path)),
   )
+  if (!disposed && !closing.value && result.installFailures.length) {
+    installFailures.value = result.installFailures
+    installFailureOpen.value = true
+  }
+}
+function restoreDropFocus(event: Event) {
+  if (disposed || closing.value) return
+  event.preventDefault()
+  canvas.value?.focus({ preventScroll: true })
 }
 function focusCanvas() {
   canvas.value?.focus({ preventScroll: true })
@@ -515,6 +527,12 @@ onBeforeUnmount(() => {
       description="将停止并在当前投屏中重新打开此应用，以尝试恢复异常布局。未保存的内容可能丢失。"
       :portal-to="fullscreenTarget"
       @confirm="restartApp"
+    />
+    <InstallFailureDialog
+      v-model:open="installFailureOpen"
+      :failures="installFailures"
+      :portal-to="fullscreenTarget"
+      @close-auto-focus="restoreDropFocus"
     />
   </WindowFrame>
 </template>

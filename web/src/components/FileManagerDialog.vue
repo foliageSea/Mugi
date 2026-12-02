@@ -59,9 +59,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import WindowFrame from './WindowFrame.vue'
+import InstallFailureDialog from './InstallFailureDialog.vue'
 import { api, errorText } from '@/services/api'
 import { isWebUsbSerial } from '@/services/webusb-helpers'
-import { formatBytes, remoteFileKind, remotePathJoin } from '@/services/files'
+import { formatBytes, remoteFileKind, remotePathJoin, type InstallFailure } from '@/services/files'
 import type { RemoteFile } from '@/types'
 import RemoteFileIcon from './RemoteFileIcon.vue'
 
@@ -72,6 +73,18 @@ const props = defineProps<{ serial: string }>()
 const emit = defineEmits<{ uploaded: [serial: string, path: string] }>()
 const manager = useFileManager(toRef(props, 'serial'))
 const picker = ref<HTMLInputElement>()
+const uploadButton = ref<InstanceType<typeof Button>>()
+const installFailures = ref<InstallFailure[]>([])
+const installFailureOpen = ref(false)
+let uploadGeneration = 0
+watch(
+  [open, () => props.serial],
+  () => {
+    uploadGeneration++
+    installFailureOpen.value = false
+  },
+  { flush: 'sync' },
+)
 const nameInput = ref<HTMLInputElement>()
 const namingOpen = ref(false)
 const namingMode = ref<'create' | 'rename'>('create')
@@ -165,6 +178,7 @@ watch(open, (visible) => {
 })
 
 onBeforeUnmount(() => {
+  uploadGeneration++
   clearMedia()
   marquee = undefined
 })
@@ -268,9 +282,22 @@ async function copyPath(file = propertyTarget.value) {
 
 async function upload(list: File[]) {
   dragDepth.value = 0
+  if (installFailureOpen.value) return
   const target = props.serial
-  await manager.upload(list, (path) => emit('uploaded', target, path))
+  const generation = uploadGeneration
+  const result = await manager.upload(list, (path) => emit('uploaded', target, path))
+  if (generation !== uploadGeneration || !open.value) return
   if (picker.value) picker.value.value = ''
+  if (result?.installFailures.length) {
+    installFailures.value = result.installFailures
+    installFailureOpen.value = true
+  }
+}
+
+function restoreUploadFocus(event: Event) {
+  if (!open.value) return
+  event.preventDefault()
+  uploadButton.value?.$el.focus({ preventScroll: true })
 }
 
 function download(file: RemoteFile) {
@@ -574,7 +601,7 @@ function keyboard(event: KeyboardEvent) {
     role="dialog"
     aria-describedby="file-manager-description"
     :close-on-escape="
-      !imagePreviewOpen && !namingOpen && !deleteOpen && !propertiesOpen && !videoOpen
+      !imagePreviewOpen && !namingOpen && !deleteOpen && !propertiesOpen && !videoOpen && !installFailureOpen
     "
     @close="open = false"
     @keydown="keyboard"
@@ -622,6 +649,7 @@ function keyboard(event: KeyboardEvent) {
           <FolderPlus />
         </Button>
         <Button
+          ref="uploadButton"
           variant="ghost"
           size="icon-sm"
           :disabled="manager.hasActiveTransfer.value || !!manager.progress.value"
@@ -1159,5 +1187,10 @@ function keyboard(event: KeyboardEvent) {
     :serial="serial"
     :path="manager.currentPath.value"
     :file="videoTarget"
+  />
+  <InstallFailureDialog
+    v-model:open="installFailureOpen"
+    :failures="installFailures"
+    @close-auto-focus="restoreUploadFocus"
   />
 </template>

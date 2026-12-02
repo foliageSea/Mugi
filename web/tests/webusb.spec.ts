@@ -825,8 +825,9 @@ test('USB-only desktop launches apps, transfers files and closes without Go requ
     mimeType: 'application/vnd.android.package-archive',
     buffer: Buffer.from('USB APK'),
   })
-  await page.getByRole('button', { name: '安装', exact: true }).click()
-  await expect(page.getByText('应用安装成功')).toBeVisible()
+  await expect(
+    page.getByTestId('installer-window').getByText('应用安装成功', { exact: true }),
+  ).toBeVisible()
   await expect
     .poll(() =>
       page.evaluate(
@@ -850,7 +851,7 @@ test('USB-only desktop launches apps, transfers files and closes without Go requ
       )
     }),
   ).toBe(true)
-  await page.getByRole('button', { name: '完成', exact: true }).click()
+  await page.getByRole('button', { name: '关闭应用安装器', exact: true }).click()
 
   await page.getByRole('button', { name: '关闭 照片 窗口' }).click()
   await expect(mirror).toHaveCount(0)

@@ -23,7 +23,7 @@ export {
   parsePackages,
   parsePackageInfo,
   parseAPKPaths,
-  installError,
+  describeInstallError,
 } from '@mugi/web-adb'
 export type {
   Operation,
