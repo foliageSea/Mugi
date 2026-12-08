@@ -17,7 +17,7 @@ func TestSessionShellCommandMaxFps(t *testing.T) {
 		{"negative", SessionOptions{MaxFps: -1}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			command := sessionShellCommand("01234567", tc.opts)
+			command := sessionShellCommand("01234567", tc.opts, audioOpus)
 			var got string
 			for _, arg := range strings.Fields(command) {
 				if strings.HasPrefix(arg, "max_fps=") {

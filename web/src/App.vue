@@ -32,6 +32,7 @@ import DeviceDialog from '@/components/DeviceDialog.vue'
 import FileManagerDialog from '@/components/FileManagerDialog.vue'
 import InstallAppWindow from '@/components/InstallAppWindow.vue'
 import MirrorWindow from '@/components/MirrorWindow.vue'
+import CastErrorDialog from '@/components/CastErrorDialog.vue'
 import SettingsDialog from '@/components/SettingsDialog.vue'
 import WallpaperDialog from '@/components/WallpaperDialog.vue'
 import TopbarMetrics from '@/components/TopbarMetrics.vue'
@@ -873,6 +874,7 @@ onBeforeUnmount(() => {
       </DialogContent>
     </Dialog>
   </div>
+  <CastErrorDialog />
   <Teleport to="body">
     <Toaster :theme="theme" position="bottom-right" :close-button="true" rich-colors />
   </Teleport>

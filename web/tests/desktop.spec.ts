@@ -1174,8 +1174,92 @@ test('failed audio reconnect reports the error and removes the stopped window', 
     route.fulfill({ status: 502, json: { error: '设备已断开' } }),
   )
   await page.getByRole('menuitem', { name: '关闭音频转发' }).click()
-  await expect(page.getByText('切换音频失败：设备已断开')).toBeVisible()
+  await expect(page.getByText('切换音频失败', { exact: true })).toBeVisible()
+  await expect(page.getByText('设备已断开', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '详情', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '切换音频失败' })
+  await expect(dialog.getByLabel('技术详情')).toHaveText('设备已断开')
+  await expect(dialog.getByRole('button', { name: '关闭音频重试' })).toHaveCount(0)
   await expect(page.locator('.mirror-window')).toHaveCount(0)
+  expect(state.stops).toEqual(['s-1'])
+})
+
+test('cast diagnostics stay out of the toast and can be copied on a narrow display', async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 375, height: 650 })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const state = await backend(page)
+  const log =
+    'video codec: read codec id: EOF\nserver logs:\n' +
+    'java.lang.IllegalArgumentException: Failed to initialize audio/opus\n' +
+    'com.genymobile.scrcpy.audio.AudioEncoder.createMediaCodec'.repeat(200)
+  await page.route('**/api/devices/*/sessions', (route) => {
+    if (!route.request().postDataJSON().audio) return route.fallback()
+    return route.fulfill({ status: 502, json: { error: log, code: 'scrcpy_audio_encoder' } })
+  })
+  await page.getByRole('button', { name: '镜像屏幕', exact: true }).first().click()
+  await expect(page.getByText('无法创建投屏窗口', { exact: true })).toBeVisible()
+  await expect(page.getByText('设备无法启动音频编码。')).toBeVisible()
+  await expect(page.getByText('Failed to initialize audio/opus', { exact: false })).toHaveCount(0)
+  await page.getByRole('button', { name: '详情', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '无法创建投屏窗口' })
+  const details = dialog.getByLabel('技术详情')
+  await expect(details).toBeVisible()
+  expect(await details.textContent()).toBe(log)
+  const box = await dialog.boundingBox()
+  expect(box!.width).toBeLessThan(375)
+  expect(box!.height).toBeLessThan(650)
+  expect(await details.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  await dialog.getByRole('button', { name: '复制详情' }).click()
+  await expect(dialog.getByRole('status')).toHaveText('已复制')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(log)
+  await dialog.getByRole('button', { name: '关闭音频重试' }).click()
+  await expect(page.locator('.mirror-window')).toBeVisible()
+  expect(state.starts.map(({ opts }) => opts.audio)).toEqual([false])
+})
+
+test('casting skips AAC fallback when the browser cannot decode it', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (typeof AudioDecoder !== 'undefined') {
+      AudioDecoder.isConfigSupported = async (config) => ({ config, supported: false })
+    }
+  })
+  const state = await backend(page)
+  await page.getByRole('button', { name: '镜像屏幕', exact: true }).first().click()
+  await expect(page.locator('.mirror-window')).toBeVisible()
+  expect(state.starts[0]?.opts).toMatchObject({ audio: true, disableAacFallback: true })
+})
+
+test('audio fallback keeps the same casting window silent', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('mugi.audio-forwarding', '0'))
+  const state = await backend(page)
+  await page.getByRole('button', { name: '镜像屏幕', exact: true }).first().click()
+  const mirror = page.locator('.mirror-window')
+  const more = mirror.getByRole('button', { name: '更多操作' })
+  await more.click()
+  await expect(page.getByRole('menuitem', { name: '开启音频转发' })).toBeEnabled()
+  await page.route('**/api/devices/*/sessions', (route) => {
+    const opts = route.request().postDataJSON()
+    expect(opts.audio).toBe(true)
+    return route.fulfill({
+      json: {
+        id: 's-fallback',
+        serial: 'phone-a',
+        opts: { ...opts, audio: false },
+        deviceName: 'Test Android',
+        videoCodec: 'h264',
+        warning: '投屏已连接，当前设备无法转发音频',
+      },
+    })
+  })
+  await page.getByRole('menuitem', { name: '开启音频转发' }).click()
+  await expect(page.getByText('投屏已连接，当前设备无法转发音频')).toBeVisible()
+  await expect(page.getByText('切换音频失败', { exact: true })).toHaveCount(0)
+  await expect(mirror).toHaveCount(1)
+  await more.click()
+  await expect(page.getByRole('menuitem', { name: '开启音频转发' })).toBeEnabled()
   expect(state.stops).toEqual(['s-1'])
 })
 

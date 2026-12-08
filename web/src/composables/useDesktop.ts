@@ -3,6 +3,7 @@ import { toast } from 'vue-sonner'
 import { useAudioForwarding } from '@/composables/useAudioForwarding'
 import { useCastSettings } from '@/composables/useCastSettings'
 import { api, errorText } from '@/services/api'
+import { notifyCastError } from '@/services/castErrors'
 import { isDeviceLockedError, startCastSession, stopCastSession } from '@/services/castSessions'
 import { readCachedAppIcon, writeCachedAppIcon } from '@/services/appIconCache'
 import { displaySizeForDevice } from '@/lib/scrcpy/window-geometry.js'
@@ -340,11 +341,22 @@ export function useDesktop() {
           return
         }
         windows.value = [...windows.value, { id: info.id, info, app }]
-        if (info.warning) toast(info.warning)
+        if (info.warning) toast.warning(info.warning)
         return
       }
     } catch (error) {
-      if (!controller.signal.aborted) toast.error(`无法创建窗口：${errorText(error)}`)
+      if (!controller.signal.aborted) {
+        notifyCastError(
+          'create',
+          error,
+          opts.audio
+            ? () => {
+                if (target === serial.value && !disposed)
+                  void startWindow({ ...opts, audio: false }, app)
+              }
+            : undefined,
+        )
+      }
     } finally {
       starting.value = false
       unlockOpen.value = false

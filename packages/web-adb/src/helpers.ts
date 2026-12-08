@@ -1,4 +1,5 @@
 import type { AndroidApp, SessionOptions } from './types.js'
+import type { ScrcpyAudioCodec } from './scrcpy/audio-error.js'
 
 export const SERVER_PATH = '/data/local/tmp/mugi/scrcpy-server'
 export const SERVER_VERSION = '4.1'
@@ -17,7 +18,9 @@ export function sha256Matches(output: string, expected: string) {
 }
 
 export const serverFileMissing = (log: string) =>
-  /ClassNotFoundException|No such file or directory/.test(log)
+  /ClassNotFoundException[^\n]*com\.genymobile\.scrcpy\.Server\b|\/data\/local\/tmp\/mugi\/scrcpy-server[^\n]*No such file or directory/i.test(
+    log,
+  )
 
 export function storagePath(path: string) {
   if (!path.startsWith('/sdcard/') || /[\r\n\0]/.test(path))
@@ -75,7 +78,11 @@ export function isUnlocked(power: string, window: string) {
   )
 }
 
-export function serverCommand(opts: SessionOptions, scid: string) {
+export function serverCommand(
+  opts: SessionOptions,
+  scid: string,
+  audioCodec: ScrcpyAudioCodec = 'opus',
+) {
   const { maxFps = 0 } = opts
   if (!Number.isInteger(maxFps) || maxFps < 0 || maxFps > 120) {
     throw new RangeError('maxFps 必须是 0 到 120 之间的整数')
@@ -98,7 +105,7 @@ export function serverCommand(opts: SessionOptions, scid: string) {
     `video_bit_rate=${opts.bitRate || 8000000}`,
     `audio=${!!opts.audio}`,
   ]
-  if (opts.audio) args.push('audio_codec=opus')
+  if (opts.audio) args.push(audioCodec === 'aac' ? 'audio_codec=aac' : 'audio_codec=opus')
   if (opts.maxSize) args.push(`max_size=${opts.maxSize}`)
   if (maxFps > 0) args.push(`max_fps=${maxFps}`)
   if (opts.mode === 'display') {

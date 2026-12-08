@@ -19,6 +19,7 @@ export const Codec = {
 // Events:
 //   {type:'device', name}        video socket only
 //   {type:'codec', codec}        4-char codec id
+//   {type:'disabled', fatal}     audio socket only
 //   {type:'session', width, height, resized}   video socket only
 //   {type:'packet', pts, config, key, payload:Uint8Array}
 //
@@ -37,7 +38,7 @@ export class StreamParser {
   }
 
   push(data) {
-    if (data.length === 0) return
+    if (data.length === 0 || this.state === 'disabled') return
     this.chunks.push(data)
     this.size += data.length
     this.drain()
@@ -88,6 +89,14 @@ export class StreamParser {
         case 'codec': {
           if (this.size < 4) return
           const raw = this.take(4)
+          const code = new DataView(raw.buffer, raw.byteOffset, 4).getUint32(0)
+          if (!this.isVideo && (code === 0 || code === 1)) {
+            this.onEvent({ type: 'disabled', fatal: code === 1 })
+            this.state = 'disabled'
+            this.chunks.length = 0
+            this.size = 0
+            return
+          }
           this.onEvent({ type: 'codec', codec: new TextDecoder().decode(raw).replace(/^\0+/, '') })
           this.state = 'packets'
           break

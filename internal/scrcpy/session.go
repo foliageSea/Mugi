@@ -35,17 +35,18 @@ const remoteServerPath = "/data/local/tmp/mugi/scrcpy-server"
 
 // SessionOptions describes one mirror/virtual-display window.
 type SessionOptions struct {
-	Mode        string `json:"mode"` // "mirror" or "display"
-	Width       int    `json:"width"`
-	Height      int    `json:"height"`
-	DPI         int    `json:"dpi"`
-	StartApp    string `json:"startApp"`
-	MaxSize     int    `json:"maxSize"`
-	MaxFps      int    `json:"maxFps,omitempty"` // 0 leaves the frame rate uncapped
-	BitRate     int    `json:"bitRate"`
-	Audio       bool   `json:"audio"`
-	Flex        bool   `json:"flex"`
-	Decorations bool   `json:"decorations"`
+	Mode               string `json:"mode"` // "mirror" or "display"
+	Width              int    `json:"width"`
+	Height             int    `json:"height"`
+	DPI                int    `json:"dpi"`
+	StartApp           string `json:"startApp"`
+	MaxSize            int    `json:"maxSize"`
+	MaxFps             int    `json:"maxFps,omitempty"` // 0 leaves the frame rate uncapped
+	BitRate            int    `json:"bitRate"`
+	Audio              bool   `json:"audio"`
+	DisableAACFallback bool   `json:"disableAacFallback,omitempty"`
+	Flex               bool   `json:"flex"`
+	Decorations        bool   `json:"decorations"`
 }
 
 // Session is one running scrcpy-server instance (one window).
@@ -398,25 +399,29 @@ func (b *AdbBackend) ensureServer(serial string) error {
 	return nil
 }
 
-// StartSession spawns a scrcpy-server instance and connects its sockets. If the
-// device lost the pushed binary since it was cached, it re-verifies and retries once.
+// StartSession spawns scrcpy, retaining the existing missing-server recovery.
+// Only a confirmed audio encoder startup failure permits an audio fallback.
 func (b *AdbBackend) StartSession(serial string, opts SessionOptions) (*Session, error) {
 	if err := b.ensureServer(serial); err != nil {
 		return nil, err
 	}
-	sess, err := b.startSession(serial, opts)
-	if err == nil || !serverFileMissing(err.Error()) {
-		return sess, err
-	}
-	log.Printf("[session] %s: server binary missing on device, re-pushing", serial)
-	b.forgetServer(serial)
-	if err := b.ensureServer(serial); err != nil {
-		return nil, err
-	}
-	return b.startSession(serial, opts)
+	repushed := false
+	return startWithAudioFallback(serial, opts, func(opts SessionOptions, codec string) (*Session, error) {
+		sess, err := b.startSession(serial, opts, codec)
+		if err == nil || repushed || errors.Is(err, ErrAudioEncoder) || !serverFileMissing(err.Error()) {
+			return sess, err
+		}
+		repushed = true
+		log.Printf("[session] %s: server binary missing on device, re-pushing", serial)
+		b.forgetServer(serial)
+		if err := b.ensureServer(serial); err != nil {
+			return nil, err
+		}
+		return b.startSession(serial, opts, codec)
+	})
 }
 
-func sessionShellCommand(scidHex string, opts SessionOptions) string {
+func sessionShellCommand(scidHex string, opts SessionOptions, audioCodec string) string {
 	args := []string{
 		"scid=" + scidHex,
 		"tunnel_forward=true",
@@ -436,7 +441,7 @@ func sessionShellCommand(scidHex string, opts SessionOptions) string {
 		args = append(args, fmt.Sprintf("max_fps=%d", opts.MaxFps))
 	}
 	if opts.Audio {
-		args = append(args, "audio=true", "audio_codec=opus")
+		args = append(args, "audio=true", "audio_codec="+audioCodec)
 	} else {
 		args = append(args, "audio=false")
 	}
@@ -461,7 +466,7 @@ func sessionShellCommand(scidHex string, opts SessionOptions) string {
 		ServerVersion + " " + strings.Join(args, " ")
 }
 
-func (b *AdbBackend) startSession(serial string, opts SessionOptions) (*Session, error) {
+func (b *AdbBackend) startSession(serial string, opts SessionOptions, audioCodec string) (*Session, error) {
 	if opts.Mode == "" {
 		opts.Mode = "mirror"
 	}
@@ -479,7 +484,7 @@ func (b *AdbBackend) startSession(serial string, opts SessionOptions) (*Session,
 		return nil, err
 	}
 
-	shellCmdline := sessionShellCommand(scidHex, opts)
+	shellCmdline := sessionShellCommand(scidHex, opts, audioCodec)
 
 	log.Printf("[session] %s: %s", serial, shellCmdline)
 
@@ -517,16 +522,31 @@ func (b *AdbBackend) startSession(serial string, opts SessionOptions) (*Session,
 	}
 	sess.kill = cleanup
 
-	// An adb forward accepts a local TCP connection even when the device-side
-	// abstract socket does not exist yet. Wait for the server socket explicitly;
-	// otherwise that apparent connection immediately returns EOF.
-	if err := b.waitForRemoteSocket(serial, socketName, shellDone); err != nil {
+	fail := func(err error, checkAudio bool) (*Session, error) {
+		codec := ""
+		if checkAudio && opts.Audio {
+			codec = audioCodec
+			// The audio configuration-error marker or EOF can arrive before
+			// the Java encoder exception is flushed to the shell. Give that
+			// output a bounded chance to arrive before killing the shell.
+			select {
+			case <-shellDone:
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
 		sess.Close()
 		select {
 		case <-shellDone:
 		case <-time.After(2 * time.Second):
 		}
-		return nil, fmt.Errorf("server socket: %w\nserver logs:\n%s", err, rb.String())
+		return nil, sessionStartupError(err, rb.String(), codec)
+	}
+
+	// An adb forward accepts a local TCP connection even when the device-side
+	// abstract socket does not exist yet. Wait for the server socket explicitly;
+	// otherwise that apparent connection immediately returns EOF.
+	if err := b.waitForRemoteSocket(serial, socketName, shellDone); err != nil {
+		return fail(fmt.Errorf("server socket: %w", err), false)
 	}
 
 	dial := func() (net.Conn, error) {
@@ -542,15 +562,6 @@ func (b *AdbBackend) startSession(serial string, opts SessionOptions) (*Session,
 		return nil, fmt.Errorf("dial forwarded port %d: %w", port, err)
 	}
 
-	fail := func(err error) (*Session, error) {
-		sess.Close()
-		select {
-		case <-shellDone:
-		case <-time.After(2 * time.Second):
-		}
-		return nil, fmt.Errorf("%w\nserver logs:\n%s", err, rb.String())
-	}
-
 	// Connect all sockets in protocol order before reading any handshake data.
 	// In forward-tunnel mode, the server accepts video, audio and control
 	// sequentially, then returns from DesktopConnection.open() and sends device
@@ -558,7 +569,7 @@ func (b *AdbBackend) startSession(serial string, opts SessionOptions) (*Session,
 	// would therefore deadlock on real devices.
 	video, err := dial()
 	if err != nil {
-		return fail(fmt.Errorf("video socket: %w", err))
+		return fail(fmt.Errorf("video socket: %w", err), false)
 	}
 	sess.video = video
 
@@ -566,25 +577,25 @@ func (b *AdbBackend) startSession(serial string, opts SessionOptions) (*Session,
 	if opts.Audio {
 		audio, err = dial()
 		if err != nil {
-			return fail(fmt.Errorf("audio socket: %w", err))
+			return fail(fmt.Errorf("audio socket: %w", err), false)
 		}
 		sess.audio = audio
 	}
 
 	control, err := dial()
 	if err != nil {
-		return fail(fmt.Errorf("control socket: %w", err))
+		return fail(fmt.Errorf("control socket: %w", err), false)
 	}
 	sess.control = control
 
 	_ = video.SetReadDeadline(time.Now().Add(15 * time.Second))
 	name, err := ReadDeviceMeta(video)
 	if err != nil {
-		return fail(fmt.Errorf("device meta: %w", err))
+		return fail(fmt.Errorf("device meta: %w", err), true)
 	}
 	vcodec, err := ReadCodecID(video)
 	if err != nil {
-		return fail(fmt.Errorf("video codec id: %w", err))
+		return fail(fmt.Errorf("video codec id: %w", err), true)
 	}
 	_ = video.SetReadDeadline(time.Time{})
 	sess.DeviceName = name
@@ -596,11 +607,22 @@ func (b *AdbBackend) startSession(serial string, opts SessionOptions) (*Session,
 		_ = audio.SetReadDeadline(time.Now().Add(10 * time.Second))
 		acodec, err := ReadCodecID(audio)
 		if err != nil {
-			return fail(fmt.Errorf("audio codec id: %w", err))
+			return fail(fmt.Errorf("audio codec id: %w", err), true)
 		}
 		_ = audio.SetReadDeadline(time.Time{})
-		sess.AudioCodec = CodecName(acodec)
-		sess.audioPrefix = []byte{byte(acodec >> 24), byte(acodec >> 16), byte(acodec >> 8), byte(acodec)}
+		switch acodec {
+		case streamDisabled:
+			// scrcpy can continue without audio if capture is unavailable.
+			_ = audio.Close()
+			sess.audio = nil
+			sess.Opts.Audio = false
+			sess.Warning = "设备未能转发音频，本窗口音频已关闭"
+		case streamConfigError:
+			return fail(errors.New("audio stream configuration failed"), true)
+		default:
+			sess.AudioCodec = CodecName(acodec)
+			sess.audioPrefix = []byte{byte(acodec >> 24), byte(acodec >> 16), byte(acodec >> 8), byte(acodec)}
+		}
 	}
 
 	go func() {

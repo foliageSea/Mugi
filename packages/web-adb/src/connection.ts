@@ -11,6 +11,11 @@ import {
 } from '@yume-chan/adb-daemon-webusb'
 import { ReadableStream } from '@yume-chan/stream-extra'
 import type { AndroidApp, RemoteFile, SessionOptions } from './types.js'
+import {
+  audioEncoderFailed,
+  ScrcpyAudioEncoderError,
+  type ScrcpyAudioCodec,
+} from './scrcpy/audio-error.js'
 import { createCredentialStore, type CredentialStore } from './credentials.js'
 import {
   APP_ICON_DIRECTORY,
@@ -43,6 +48,8 @@ export interface WebUsbScrcpyChannels {
   control: AdbSocket
   process: AdbShellProtocolProcess
   logs: () => string
+  /** Give stderr time to catch up with a failure reported by another socket. */
+  settledLogs: () => Promise<string>
   close: () => Promise<void>
 }
 
@@ -622,7 +629,11 @@ export class WebUsbConnection {
     return { ok: true, count: paths.length }
   }
 
-  async startSession(opts: SessionOptions, signal?: AbortSignal): Promise<WebUsbScrcpyChannels> {
+  async startSession(
+    opts: SessionOptions,
+    signal?: AbortSignal,
+    audioCodec: ScrcpyAudioCodec = 'opus',
+  ): Promise<WebUsbScrcpyChannels> {
     signal?.throwIfAborted()
     const controller = new AbortController()
     const cancel = () => controller.abort(signal?.reason)
@@ -633,11 +644,16 @@ export class WebUsbConnection {
     )
     try {
       try {
-        return await this.openSession(opts, controller.signal)
+        return await this.openSession(opts, controller.signal, audioCodec)
       } catch (error) {
-        if (!serverFileMissing(error instanceof Error ? error.message : '')) throw error
+        if (
+          controller.signal.aborted ||
+          error instanceof ScrcpyAudioEncoderError ||
+          !serverFileMissing(error instanceof Error ? error.message : '')
+        )
+          throw error
         this.serverReady = undefined
-        return await this.openSession(opts, controller.signal)
+        return await this.openSession(opts, controller.signal, audioCodec)
       }
     } finally {
       clearTimeout(timer)
@@ -648,31 +664,56 @@ export class WebUsbConnection {
   private async openSession(
     opts: SessionOptions,
     signal: AbortSignal,
+    audioCodec: ScrcpyAudioCodec,
   ): Promise<WebUsbScrcpyChannels> {
     if (this.closed) throw new Error('WebUSB 设备已断开')
     const scid = (crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff)
       .toString(16)
       .padStart(8, '0')
-    const command = serverCommand(opts, scid)
+    const command = serverCommand(opts, scid, audioCodec)
     await abortable(this.ensureServer(), signal)
     signal?.throwIfAborted()
     if (!this.adb.subprocess.shellProtocol) throw new Error('当前设备不支持 ADB Shell v2')
     const process = await abortable(this.adb.subprocess.shellProtocol.spawn(command), signal, (p) =>
       p.kill(),
     )
-    let log = '',
+    let stdout = '',
+      stderr = '',
       exited = false
-    const drain = async (stream: ReadableStream<Uint8Array>) => {
+    const logs = () => [stdout.trim(), stderr.trim()].filter(Boolean).join('\n')
+    const drain = async (stream: ReadableStream<Uint8Array>, append: (text: string) => void) => {
       const decoder = new TextDecoder()
       try {
-        for await (const chunk of stream)
-          log = (log + decoder.decode(chunk, { stream: true })).slice(-8192)
+        for await (const chunk of stream) append(decoder.decode(chunk, { stream: true }))
       } catch {
         /* disconnected */
+      } finally {
+        append(decoder.decode())
       }
     }
-    void drain(process.stdout)
-    void drain(process.stderr)
+    // Preserve stderr line and stack ordering even when stdout arrives between its chunks.
+    const drained = Promise.all([
+      drain(process.stdout, (text) => {
+        stdout = (stdout + text).slice(-4096)
+      }),
+      drain(process.stderr, (text) => {
+        stderr = (stderr + text).slice(-8192)
+      }),
+    ])
+    const settledLogs = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          drained,
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, 400)
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+      return logs()
+    }
     void process.exited.then(
       () => {
         exited = true
@@ -684,7 +725,7 @@ export class WebUsbConnection {
     const sockets: AdbSocket[] = []
     const cleanup = async () => {
       await Promise.allSettled([
-        ...sockets.map((s) => s.close()),
+        ...sockets.map((s) => Promise.resolve().then(() => s.close())),
         Promise.resolve().then(() => process.kill()),
       ])
     }
@@ -705,30 +746,34 @@ export class WebUsbConnection {
           await abortable(new Promise<void>((resolve) => setTimeout(resolve, 100)), signal)
         }
       }
-      throw new Error(`无法连接 scrcpy-server。${log.trim()}`)
+      throw new Error('无法连接 scrcpy-server。')
     }
     try {
       const video = await connect()
       const audio = opts.audio ? await connect() : undefined
       const control = await connect()
-      let closed = false
+      let closing: Promise<void> | undefined
       const channels: WebUsbScrcpyChannels = {
         video,
         audio,
         control,
         process,
-        logs: () => log,
-        close: async () => {
-          if (closed) return
-          closed = true
-          this.sessions.delete(channels)
-          await cleanup()
-        },
+        logs,
+        settledLogs,
+        close: () => (closing ??= cleanup().finally(() => this.sessions.delete(channels))),
       }
       this.sessions.add(channels)
       return channels
     } catch (error) {
+      const log = signal.aborted ? logs() : await settledLogs()
       await cleanup()
+      signal.throwIfAborted()
+      if (opts.audio && audioEncoderFailed(log, audioCodec))
+        throw new ScrcpyAudioEncoderError(audioCodec, log, error)
+      if (log)
+        throw new Error(`${error instanceof Error ? error.message : String(error)}\n${log}`, {
+          cause: error,
+        })
       throw error
     }
   }

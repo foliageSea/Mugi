@@ -1,4 +1,4 @@
-import { WebUsbSession, type WebUsbSessionHooks } from '@mugi/web-adb/scrcpy'
+import { AudioPlayer, WebUsbSession, type WebUsbSessionHooks } from '@mugi/web-adb/scrcpy'
 import { Session, type SessionHooks } from '@/lib/scrcpy/session.js'
 import type { SessionInfo, SessionOptions } from '@/types'
 import { api, ApiError } from './api'
@@ -16,7 +16,13 @@ export function isDeviceLockedError(error: unknown) {
 
 export async function startCastSession(serial: string, opts: SessionOptions): Promise<SessionInfo> {
   const usb = requireWebUsbConnection(serial)
-  if (!usb) return api.startSession(serial, opts)
+  if (!usb) {
+    const options = {
+      ...opts,
+      disableAacFallback: opts.audio && !(await AudioPlayer.isSupported('aac')) ? true : undefined,
+    }
+    return api.startSession(serial, options)
+  }
   // The local session starts when the window attaches its canvas.
   return {
     id: 'webusb-' + crypto.randomUUID(),

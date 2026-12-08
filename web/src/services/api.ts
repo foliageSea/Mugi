@@ -28,6 +28,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public code?: string,
+    public details?: string,
   ) {
     super(message)
   }
@@ -53,7 +55,12 @@ async function request<T>(
     throw new ApiError('服务器返回了无法识别的响应', response.status)
   }
   if (!response.ok)
-    throw new ApiError(data.error || `请求失败（${response.status}）`, response.status)
+    throw new ApiError(
+      data.error || `请求失败（${response.status}）`,
+      response.status,
+      typeof data.code === 'string' ? data.code : undefined,
+      typeof data.details === 'string' ? data.details : undefined,
+    )
   return data as T
 }
 const devicePath = (serial: string) => `/api/devices/${encodeURIComponent(serial)}`

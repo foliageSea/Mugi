@@ -41,6 +41,7 @@ import {
 import { useScreenOff } from '@/composables/useScreenOff'
 import { useCastSettings } from '@/composables/useCastSettings'
 import { errorText } from '@/services/api'
+import { notifyCastError } from '@/services/castErrors'
 import { uploadFiles, type InstallFailure } from '@/services/files'
 import { downloadBlob } from '@/services/workbench'
 import WindowFrame from './WindowFrame.vue'
@@ -226,11 +227,11 @@ async function toggleAudio() {
     emit('sessionChange', id, next)
     audio.value = !!next.audioCodec
     powerInitialized = false
-    if (next.warning) toast(next.warning)
-    connectSession()
+    if (next.warning) toast.warning(next.warning)
+    connectSession('audio')
   } catch (error) {
     if (!disposed && !stopRequested) {
-      toast.error(`切换音频失败：${errorText(error)}`)
+      notifyCastError('audio', error)
       void close()
     }
   } finally {
@@ -294,7 +295,7 @@ onMounted(async () => {
   window.addEventListener('pagehide', onPageHide)
   document.addEventListener('fullscreenchange', syncFullscreenTarget)
 })
-function connectSession() {
+function connectSession(operation: 'audio' | 'playback' = 'playback') {
   if (!canvas.value || disposed || stopRequested) return
   const version = ++generation
   const active =
@@ -329,7 +330,18 @@ function connectSession() {
         toast.error('请允许浏览器写入剪贴板后重试', { id: clipboardToastId })
       }
     }),
-    onError: active((error) => toast.error(`投屏失败：${errorText(error)}`)),
+    onError: active((error) => notifyCastError(ready.value ? 'playback' : operation, error)),
+    onAudioFallback: active((codec) => {
+      audio.value = !!codec
+      currentInfo = {
+        ...currentInfo,
+        opts: { ...currentInfo.opts, audio: !!codec },
+        audioCodec: codec,
+      }
+      emit('sessionChange', id, currentInfo)
+      if (codec === 'aac') toast.info('音频转发已切换为 AAC')
+      else toast.warning('投屏已连接，当前设备无法转发音频')
+    }),
     onReconnecting: active((value) => {
       reconnecting.value = value
     }),
@@ -352,7 +364,7 @@ function connectSession() {
   try {
     session = createCastSession(currentInfo, canvas.value, hooks)
   } catch (error) {
-    toast.error(errorText(error))
+    notifyCastError(operation, error)
     void close()
     return
   }

@@ -767,22 +767,25 @@ func (s *Server) startSession(c *gin.Context) {
 		fail(c, http.StatusConflict, errors.New(message))
 		return
 	}
-	if opts.Audio && s.manager.HasAudioSession(serial, "") {
+	audioOccupied := opts.Audio && s.manager.HasAudioSession(serial, "")
+	if audioOccupied {
 		opts.Audio = false
-		sess, err := s.backend.StartSession(serial, opts)
-		if err != nil {
-			fail(c, http.StatusBadGateway, err)
-			return
-		}
-		sess.Warning = "另一窗口已占用音频转发，本窗口音频已禁用"
-		s.manager.Register(sess)
-		c.JSON(http.StatusOK, sess)
-		return
 	}
 	sess, err := s.backend.StartSession(serial, opts)
 	if err != nil {
-		fail(c, http.StatusBadGateway, err)
+		body := gin.H{"error": err.Error()}
+		if errors.Is(err, scrcpy.ErrAudioEncoder) {
+			body["code"] = "scrcpy_audio_encoder"
+		}
+		var fallback *scrcpy.SessionFallbackError
+		if errors.As(err, &fallback) {
+			body["details"] = fallback.Details()
+		}
+		c.JSON(http.StatusBadGateway, body)
 		return
+	}
+	if audioOccupied {
+		sess.Warning = "另一窗口已占用音频转发，本窗口音频已禁用"
 	}
 	s.manager.Register(sess)
 	c.JSON(http.StatusOK, sess)

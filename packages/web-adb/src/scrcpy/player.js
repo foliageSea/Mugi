@@ -219,7 +219,7 @@ export class AudioPlayer {
     this.config = null
   }
 
-  configure(codec) {
+  static decoderConfig(codec) {
     const configs = {
       opus: { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 },
       // AAC-LC 48 kHz stereo; description = AudioSpecificConfig 0x11 0x90.
@@ -230,8 +230,26 @@ export class AudioPlayer {
         description: new Uint8Array([0x11, 0x90]),
       },
     }
-    const cfg = configs[codec]
-    if (!cfg) throw new Error('unsupported audio codec: ' + codec)
+    const config = configs[codec]
+    if (!config) throw new Error('unsupported audio codec: ' + codec)
+    return config
+  }
+
+  static async isSupported(codec) {
+    if (
+      typeof window === 'undefined' ||
+      typeof (window.AudioContext || window.webkitAudioContext) !== 'function'
+    )
+      return false
+    try {
+      return (await AudioDecoder.isConfigSupported(this.decoderConfig(codec))).supported === true
+    } catch {
+      return false
+    }
+  }
+
+  configure(codec) {
+    const cfg = AudioPlayer.decoderConfig(codec)
     this.codec = codec
     this.config = cfg
     this.ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 })
