@@ -13,7 +13,6 @@ import {
   FolderOpen,
   FolderPlus,
   Grid2X2,
-  HardDrive,
   Eye,
   Image,
   Info,
@@ -788,13 +787,6 @@ function keyboard(event: KeyboardEvent) {
           <span>{{ location.label }}</span>
         </button>
       </nav>
-      <div class="file-device-card">
-        <HardDrive />
-        <span>
-          <strong>Android</strong>
-          <small>共享存储空间</small>
-        </span>
-      </div>
     </aside>
 
     <main class="file-manager-main">

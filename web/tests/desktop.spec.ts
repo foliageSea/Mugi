@@ -1841,6 +1841,17 @@ test('file manager shows image artwork for every file kind in both views', async
   }
 })
 
+test('file manager shows location shortcuts without a storage card at desktop and mobile widths', async ({ page }) => {
+  await backend(page)
+  await page.getByRole('button', { name: '文件管理器', exact: true }).click()
+  const sidebar = page.getByRole('complementary', { name: '常用位置' })
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(sidebar.getByRole('button', { name: '下载', exact: true })).toBeVisible()
+    await expect(sidebar.getByText('共享存储空间')).toHaveCount(0)
+  }
+})
+
 test('file manager navigates and performs common file operations', async ({ page }) => {
   const state = await backend(page)
   await page.getByRole('button', { name: '文件管理器', exact: true }).click()

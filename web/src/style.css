@@ -1500,34 +1500,11 @@
   background: var(--finder-selection);
   color: white;
 }
-.file-manager-sidebar nav svg,
-.file-device-card > svg {
+.file-manager-sidebar nav svg {
   width: 17px;
   height: 17px;
   flex: none;
   color: var(--finder-folder);
-}
-.file-device-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 14px;
-  padding: 10px;
-  border-top: 1px solid var(--border);
-}
-.file-device-card span,
-.file-device-card strong,
-.file-device-card small {
-  min-width: 0;
-  display: block;
-}
-.file-device-card strong {
-  font-size: 11px;
-}
-.file-device-card small {
-  margin-top: 2px;
-  color: var(--muted-foreground);
-  font-size: 9px;
 }
 .file-manager-main {
   grid-area: main;
@@ -2035,8 +2012,7 @@ body[data-window-gesture='resize'] * {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-  .file-manager-sidebar > p,
-  .file-device-card {
+  .file-manager-sidebar > p {
     display: none;
   }
   .file-manager-sidebar nav {
