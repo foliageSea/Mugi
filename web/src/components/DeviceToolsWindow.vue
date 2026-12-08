@@ -261,7 +261,6 @@ onBeforeUnmount(cancelRefresh)
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
-  background: var(--background);
   color: var(--foreground);
 }
 .device-about-content {
