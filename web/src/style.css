@@ -52,44 +52,45 @@
   --wallpaper-violet: #514774;
   --wallpaper-teal: #1d4c62;
 }
+/* Light mode keeps surfaces slightly below white: full #fff windows glare at this size. */
 :root.light {
   color-scheme: light;
-  --surface: #fff;
-  --background: #f6f8fc;
+  --surface: #fbfbfc;
+  --background: #eff2f7;
   --foreground: #202a3a;
-  --card: #fff;
+  --card: #f7f8fa;
   --card-foreground: var(--foreground);
-  --popover: #fff;
+  --popover: #fdfdfe;
   --popover-foreground: var(--foreground);
   --primary: #245eaf;
-  --primary-foreground: #fff;
-  --secondary: #e7edf6;
+  --primary-foreground: #fbfcff;
+  --secondary: #e4e9f1;
   --secondary-foreground: #27374e;
-  --muted: #edf1f7;
+  --muted: #e8ecf3;
   --muted-foreground: #536178;
-  --accent: #e1ebf9;
+  --accent: #dce6f4;
   --accent-foreground: var(--foreground);
   --destructive: #b3263a;
   --border: #202a3a25;
   --input: #202a3a48;
   --ring: #2764bb;
-  --desktop: #e9f0fa;
-  --header: #f9fbffcf;
+  --desktop: #e4ebf5;
+  --header: #f5f7fbeb;
   --native-header: var(--header);
-  --floating-glass: #f8faffed;
+  --floating-glass: #f2f4f9ed;
   --floating-border: var(--border);
-  --widget-surface: #f9fbfff0;
+  --widget-surface: #f4f6faf0;
   --widget-tile: var(--muted);
   --dialog-shadow: #1b30483d;
   --screen-placeholder: var(--muted);
   --drop-surface: #e4f6ec;
-  --window-bar: #d9e2f0;
+  --window-bar: #d3dbe7;
   --success: #176b46;
   --warning: #815500;
-  --finder-panel: #f6f8fc;
+  --finder-panel: #f3f5f9;
   --finder-selection: #275c9f;
   --finder-folder: #236b9d;
-  --glass-highlight: #ffffff70;
+  --glass-highlight: #ffffffa8;
   --glass-shadow: #263f6533;
   --wallpaper-blue: #a6c7ef;
   --wallpaper-violet: #d0c4ee;
@@ -823,7 +824,9 @@
   pointer-events: auto;
 }
 [data-slot='dialog-content']:is(.launcher-dialog, .control-center-dialog) {
-  background: linear-gradient(145deg, #ffffff14, transparent 65%), var(--floating-glass);
+  background:
+    linear-gradient(145deg, light-dark(#202a3a0f, #ffffff14), transparent 65%),
+    var(--floating-glass);
   border-color: var(--floating-border);
   backdrop-filter: blur(60px) saturate(140%);
 }

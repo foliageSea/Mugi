@@ -871,9 +871,9 @@ test('About Device switches the window and Dock icon between dark and light pale
   expect(await palette(emblem)).toEqual(darkPalette)
 
   await page.getByRole('button', { name: '切换到亮色模式', exact: true }).click()
-  await expect(window).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(window).toHaveCSS('background-color', 'rgb(251, 251, 252)')
   await expect(scroll).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  await expect(cards.first()).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(cards.first()).toHaveCSS('background-color', 'rgb(247, 248, 250)')
   await expect.poll(() => palette(dockIcon)).not.toEqual(darkPalette)
   expect(await palette(emblem)).toEqual(await palette(dockIcon))
   await expectNoHorizontalOverflow(scroll)

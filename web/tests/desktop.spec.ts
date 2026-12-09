@@ -1445,8 +1445,8 @@ test('Dock shows a tooltip on hover and keyboard focus', async ({ page }) => {
 
   await page.getByRole('button', { name: '切换到亮色模式' }).click()
   await launcher.hover()
-  await expect(bubble).toHaveCSS('background-color', 'rgb(255, 255, 255)')
-  await expect(bubble.locator('.dock-tooltip-arrow')).toHaveCSS('fill', 'rgb(255, 255, 255)')
+  await expect(bubble).toHaveCSS('background-color', 'rgb(253, 253, 254)')
+  await expect(bubble.locator('.dock-tooltip-arrow')).toHaveCSS('fill', 'rgb(253, 253, 254)')
 })
 
 test('Dock performance tooltip keeps the same short label when toggled', async ({ page }) => {
