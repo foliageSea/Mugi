@@ -350,7 +350,9 @@ test('terminal background follows the theme all the way to its edges', async ({ 
     await lightMode.click()
     await settings.getByRole('button', { name: '关闭', exact: true }).click()
     if (light) await expectLightSurface(terminal)
-    const background = await terminal.evaluate((element) => getComputedStyle(element).backgroundColor)
+    const background = await terminal.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    )
     await expect(viewport).toHaveCSS('background-color', background)
     await expect(screen).toHaveCSS('background-color', background)
   }
@@ -421,6 +423,8 @@ for (const width of [1200, 390]) {
     const dockIcon = runningApp.locator('img.is-loaded')
     await expect(dockIcon).toBeVisible()
     await expect(dockIcon).toHaveAttribute('src', source!)
+    await expect(runningApp).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(runningApp).toHaveCSS('box-shadow', 'none')
     await expect(runningApp.locator('.app-art svg')).toHaveCount(0)
   })
 }
@@ -610,10 +614,12 @@ test('mirror maximize fills the workspace, centers the canvas, and restores boun
 
   await maximize.click()
   await expect(restore).toBeVisible()
-  await expect.poll(async () => {
-    const box = (await mirror.boundingBox())!
-    return box.x + box.width
-  }).toBe(bounds.x + bounds.width)
+  await expect
+    .poll(async () => {
+      const box = (await mirror.boundingBox())!
+      return box.x + box.width
+    })
+    .toBe(bounds.x + bounds.width)
   const area = (await mirror.boundingBox())!
   expect(area.x).toBeGreaterThan(dock.x + dock.width)
   expect(area.y).toBe(bounds.y)
@@ -645,7 +651,10 @@ test('maximized mirror reflows when Dock position changes', async ({ page }) => 
   const workspace = page.locator('.desktop-workspace')
   const dock = page.locator('.desktop-actions')
   const settings = page.getByRole('button', { name: '设置', exact: true })
-  for (const [label, edge] of [['右侧', 'right'], ['底部', 'bottom']] as const) {
+  for (const [label, edge] of [
+    ['右侧', 'right'],
+    ['底部', 'bottom'],
+  ] as const) {
     await settings.click()
     await page.getByRole('combobox', { name: 'Dock 位置' }).click()
     await page.getByRole('option', { name: label, exact: true }).click()
@@ -889,9 +898,7 @@ test('auto screen-off is a global, persisted casting preference', async ({ page 
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('mugi.screen-off')))
-    .toBe('0')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('mugi.screen-off'))).toBe('0')
   await page.reload()
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await expect(dialog.getByRole('switch', { name: '自动息屏' })).toHaveAttribute(
@@ -954,7 +961,9 @@ test('casting parameters persist across reload and apply to new ADB sessions', a
   const state = await backend(page)
   const settings = castingSettings(page)
   await settings.open.click()
-  await expect(settings.dialog.getByRole('heading', { name: '投屏参数', exact: true })).toBeVisible()
+  await expect(
+    settings.dialog.getByRole('heading', { name: '投屏参数', exact: true }),
+  ).toBeVisible()
   await settings.choose(settings.maxSize, '1080 px')
   await settings.choose(settings.maxFps, '60 fps')
   await settings.choose(settings.bitRate, '12 Mbps')
@@ -1291,7 +1300,9 @@ test('all nine built-in Dock controls show decorative artwork', async ({ page })
 })
 
 for (const position of ['left', 'right'] as const) {
-  test(`${position} Dock magnifies inward without widening and resets after leaving`, async ({ page }) => {
+  test(`${position} Dock magnifies inward without widening and resets after leaving`, async ({
+    page,
+  }) => {
     await page.addInitScript((edge) => localStorage.setItem('mugi.dock-position', edge), position)
     await backend(page)
     const dock = page.locator('.desktop-actions')
@@ -1307,16 +1318,20 @@ for (const position of ['left', 'right'] as const) {
     const dockBefore = (await dock.boundingBox())!
     const backgroundBefore = await background()
     await icon.hover()
-    await expect.poll(async () => (await icon.boundingBox())!.width).toBeGreaterThan(before.width * 1.4)
+    await expect
+      .poll(async () => (await icon.boundingBox())!.width)
+      .toBeGreaterThan(before.width * 1.4)
     const enlarged = (await icon.boundingBox())!
     if (position === 'left') expect(enlarged.x).toBeCloseTo(before.x, 0)
     else expect(enlarged.x + enlarged.width).toBeCloseTo(before.x + before.width, 0)
     expect(await dock.boundingBox()).toEqual(dockBefore)
     expect(await background()).toEqual(backgroundBefore)
-    await expect.poll(async () => {
-      const box = (await next.boundingBox())!
-      return box.y + box.height / 2
-    }).toBeGreaterThan(nextBefore.y + nextBefore.height / 2)
+    await expect
+      .poll(async () => {
+        const box = (await next.boundingBox())!
+        return box.y + box.height / 2
+      })
+      .toBeGreaterThan(nextBefore.y + nextBefore.height / 2)
     await page.mouse.move(400, 80)
     await expect.poll(() => icon.boundingBox()).toEqual(before)
   })
@@ -1326,79 +1341,78 @@ for (const { position, roomy, narrow } of [
   { position: 'left', roomy: { width: 1200, height: 850 }, narrow: { width: 1200, height: 500 } },
   { position: 'bottom', roomy: { width: 1200, height: 800 }, narrow: { width: 390, height: 800 } },
 ]) {
-  test(
-    `${position} Dock shrinks to fit casting windows before falling back to scrolling`,
-    async ({ page }) => {
-      await page.setViewportSize(roomy)
-      await page.emulateMedia({ reducedMotion: 'reduce' })
-      await page.addInitScript((edge) => {
-        localStorage.setItem('mugi.dock-position', edge)
-        // Keep the windows open without allocating real decoders for static test streams.
-        window.VideoDecoder = class {
-          configure() {}
-          close() {}
-        } as unknown as typeof VideoDecoder
-      }, position)
-      await backend(page)
+  test(`${position} Dock shrinks to fit casting windows before falling back to scrolling`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(roomy)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.addInitScript((edge) => {
+      localStorage.setItem('mugi.dock-position', edge)
+      // Keep the windows open without allocating real decoders for static test streams.
+      window.VideoDecoder = class {
+        configure() {}
+        close() {}
+      } as unknown as typeof VideoDecoder
+    }, position)
+    await backend(page)
 
-      const dock = page.getByRole('navigation', { name: '工作区操作' })
-      const buttons = dock.getByRole('button')
-      const running = dock.getByRole('button', { name: /^切换到 .* 窗口$/ })
-      const track = dock.locator('.dock-track')
-      const vertical = position === 'left'
-      const iconSizes = () =>
-        buttons.evaluateAll((items) => [
-          ...new Set(
-            items.flatMap((item) => {
-              const { width, height } = item.getBoundingClientRect()
-              return [width, height]
-            }),
-          ),
-        ])
-      const overflowing = () =>
-        track.evaluate(
-          (item, alongY) =>
-            alongY ? item.scrollHeight > item.clientHeight : item.scrollWidth > item.clientWidth,
-          vertical,
-        )
+    const dock = page.getByRole('navigation', { name: '工作区操作' })
+    const buttons = dock.getByRole('button')
+    const running = dock.getByRole('button', { name: /^切换到 .* 窗口$/ })
+    const track = dock.locator('.dock-track')
+    const vertical = position === 'left'
+    const iconSizes = () =>
+      buttons.evaluateAll((items) => [
+        ...new Set(
+          items.flatMap((item) => {
+            const { width, height } = item.getBoundingClientRect()
+            return [width, height]
+          }),
+        ),
+      ])
+    const overflowing = () =>
+      track.evaluate(
+        (item, alongY) =>
+          alongY ? item.scrollHeight > item.clientHeight : item.scrollWidth > item.clientWidth,
+        vertical,
+      )
 
-      await expect(dock).toHaveAttribute('data-position', position)
-      await expect.poll(iconSizes).toEqual([48])
-      await expect(dock).not.toHaveAttribute('data-scrollable')
+    await expect(dock).toHaveAttribute('data-position', position)
+    await expect.poll(iconSizes).toEqual([48])
+    await expect(dock).not.toHaveAttribute('data-scrollable')
 
-      await dock.getByRole('button', { name: '镜像屏幕', exact: true }).click()
-      await expect(running).toHaveCount(1)
-      const launcher = page.getByRole('button', { name: '打开应用启动器', exact: true })
-      for (const [index, app] of apps.entries()) {
-        await launcher.click()
-        await page.getByRole('button', { name: `打开 ${app.name}`, exact: true }).click()
-        await expect(running).toHaveCount(index + 2)
-      }
+    await dock.getByRole('button', { name: '镜像屏幕', exact: true }).click()
+    await expect(running).toHaveCount(1)
+    const launcher = page.getByRole('button', { name: '打开应用启动器', exact: true })
+    for (const [index, app] of apps.entries()) {
+      await launcher.click()
+      await page.getByRole('button', { name: `打开 ${app.name}`, exact: true }).click()
+      await expect(running).toHaveCount(index + 2)
+    }
 
-      await expect.poll(async () => Math.max(...(await iconSizes()))).toBeLessThan(48)
-      const crowdedSizes = await iconSizes()
-      expect(crowdedSizes).toHaveLength(1) // Every button is the same square size.
-      expect(crowdedSizes[0]).toBeGreaterThan(24)
-      await expect(dock).not.toHaveAttribute('data-scrollable')
-      await expect.poll(overflowing).toBe(false)
-      for (const button of await buttons.all()) await expect(button).toBeInViewport({ ratio: 1 })
+    await expect.poll(async () => Math.max(...(await iconSizes()))).toBeLessThan(48)
+    const crowdedSizes = await iconSizes()
+    expect(crowdedSizes).toHaveLength(1) // Every button is the same square size.
+    expect(crowdedSizes[0]).toBeGreaterThan(24)
+    await expect(dock).not.toHaveAttribute('data-scrollable')
+    await expect.poll(overflowing).toBe(false)
+    for (const button of await buttons.all()) await expect(button).toBeInViewport({ ratio: 1 })
 
-      await page.setViewportSize(narrow)
-      await expect.poll(iconSizes).toEqual([24])
-      await expect(dock).toHaveAttribute('data-scrollable', '')
-      await expect.poll(overflowing).toBe(true)
-      await expect(track).toHaveCSS('scrollbar-width', 'none')
-      const last = running.last()
-      await expect(last).not.toBeInViewport({ ratio: 1 })
-      await buttons.first().hover()
-      await page.mouse.wheel(0, 1000)
-      await expect(last).toBeInViewport({ ratio: 1 })
+    await page.setViewportSize(narrow)
+    await expect.poll(iconSizes).toEqual([24])
+    await expect(dock).toHaveAttribute('data-scrollable', '')
+    await expect.poll(overflowing).toBe(true)
+    await expect(track).toHaveCSS('scrollbar-width', 'none')
+    const last = running.last()
+    await expect(last).not.toBeInViewport({ ratio: 1 })
+    await buttons.first().hover()
+    await page.mouse.wheel(0, 1000)
+    await expect(last).toBeInViewport({ ratio: 1 })
 
-      await page.setViewportSize(roomy)
-      await expect.poll(iconSizes).toEqual(crowdedSizes)
-      await expect(dock).not.toHaveAttribute('data-scrollable')
-    },
-  )
+    await page.setViewportSize(roomy)
+    await expect.poll(iconSizes).toEqual(crowdedSizes)
+    await expect(dock).not.toHaveAttribute('data-scrollable')
+  })
 }
 
 test('Dock shows a tooltip on hover and keyboard focus', async ({ page }) => {
@@ -1476,6 +1490,9 @@ test('Android placeholder stays inside its Dock artwork', async ({ page }) => {
   const artwork = dockButton.locator('.app-art .generic-art')
   const icon = artwork.locator('.android-app-placeholder')
   await expect(artwork).toBeVisible()
+  await expect(dockButton).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(artwork).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(artwork).toHaveCSS('box-shadow', 'none')
   const [artBox, iconBox] = await Promise.all([artwork.boundingBox(), icon.boundingBox()])
   expect(iconBox!.width).toBeCloseTo(iconBox!.height, 1)
   expect(iconBox!.width).toBeGreaterThan(0)
@@ -1826,7 +1843,10 @@ test('file manager shows image artwork for every file kind in both views', async
   await page.getByRole('button', { name: '文件管理器', exact: true }).click()
   const kinds = { folder: 'Nested', document: 'report.txt', ...extraKinds }
   const items = page.locator('.file-items')
-  for (const [view, width] of [['icons', '54px'], ['list', '25px']]) {
+  for (const [view, width] of [
+    ['icons', '54px'],
+    ['list', '25px'],
+  ]) {
     if (view === 'list') await page.getByRole('button', { name: '列表视图' }).click()
     await expect(items).toHaveAttribute('data-view', view)
     for (const [kind, filename] of Object.entries(kinds)) {
@@ -1841,7 +1861,9 @@ test('file manager shows image artwork for every file kind in both views', async
   }
 })
 
-test('file manager shows location shortcuts without a storage card at desktop and mobile widths', async ({ page }) => {
+test('file manager shows location shortcuts without a storage card at desktop and mobile widths', async ({
+  page,
+}) => {
   await backend(page)
   await page.getByRole('button', { name: '文件管理器', exact: true }).click()
   const sidebar = page.getByRole('complementary', { name: '常用位置' })
@@ -2294,7 +2316,9 @@ test('dropping an APK on a mirror shows its installation failure in a dialog', a
   await expect(dialog).toContainText('demo.apk')
   await expect(dialog).toContainText('设备 Android 版本低于应用要求')
   await expect(dialog.locator('pre')).toBeHidden()
-  await expect(page.locator('[data-sonner-toast]').filter({ hasText: /安装 demo.apk 失败/ })).toHaveCount(0)
+  await expect(
+    page.locator('[data-sonner-toast]').filter({ hasText: /安装 demo.apk 失败/ }),
+  ).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(screen.locator('canvas')).toBeFocused()

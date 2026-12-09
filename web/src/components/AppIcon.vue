@@ -27,15 +27,16 @@ function imageSource(event: Event) {
     />
     <span v-if="!hasImage" class="generic-art">
       <svg class="android-app-placeholder" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M2 18a10 10 0 0 1 20 0Z" />
+        <path
+          fill-rule="evenodd"
+          d="M2 18a10 10 0 0 1 20 0ZM8.8 14.2a1 1 0 1 0-2 0 1 1 0 1 0 2 0Zm8.4 0a1 1 0 1 0-2 0 1 1 0 1 0 2 0Z"
+        />
         <path
           d="m6.8 9.6-2-3.4m12.4 3.4 2-3.4"
           stroke="currentColor"
           stroke-width="1.4"
           stroke-linecap="round"
         />
-        <circle cx="7.8" cy="14.2" r="1" fill="var(--app-icon-background)" />
-        <circle cx="16.2" cy="14.2" r="1" fill="var(--app-icon-background)" />
       </svg>
     </span>
   </span>

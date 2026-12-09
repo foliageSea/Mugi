@@ -615,13 +615,13 @@
 .desktop-actions[data-magnifying='true'] .dock-item {
   transition-duration: 180ms, 160ms;
 }
-.dock-item:has(> .dock-art) {
+.dock-item:has(> :is(.dock-art, .app-art)) {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
 }
-.dock-item:has(> .dock-art):focus-visible,
-.dock-item:has(> .dock-art)[data-minimized='true'] {
+.dock-item:has(> :is(.dock-art, .app-art)):focus-visible,
+.dock-item:has(> :is(.dock-art, .app-art))[data-minimized='true'] {
   border-color: var(--ring);
 }
 .dock-art {
@@ -992,7 +992,9 @@
 .dock-item .generic-art {
   width: 80%;
   height: 82%;
-  border-radius: calc(var(--dock-size) * 0.21);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 .dock-item .generic-art svg {
   width: calc(var(--dock-size) * 0.46);
