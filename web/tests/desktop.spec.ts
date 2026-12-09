@@ -1875,6 +1875,43 @@ test('file manager shows location shortcuts without a storage card at desktop an
   }
 })
 
+test('file manager shortcut icons stay legible on the selected location', async ({ page }) => {
+  await backend(page)
+  await page.getByRole('button', { name: '文件管理器', exact: true }).click()
+  const sidebar = page.getByRole('complementary', { name: '常用位置' })
+  const selected = sidebar.getByRole('button', { name: '下载', exact: true })
+  await expect(selected).toHaveAttribute('class', /active/)
+
+  const contrast = () =>
+    selected.evaluate((element) => {
+      const parse = (color: string) => {
+        const context = document.createElement('canvas').getContext('2d')!
+        context.fillStyle = color
+        context.fillRect(0, 0, 1, 1)
+        return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3)
+      }
+      const linear = (value: number) => {
+        const channel = value / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      }
+      const luminance = (rgb: number[]) =>
+        0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+      const [lighter, darker] = [
+        luminance(parse(getComputedStyle(element.querySelector('svg')!).color)),
+        luminance(parse(getComputedStyle(element).backgroundColor)),
+      ].sort((a, b) => b - a)
+      return (lighter + 0.05) / (darker + 0.05)
+    })
+
+  await expect(selected.locator('svg')).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect.poll(contrast).toBeGreaterThan(4.5)
+
+  await page.getByRole('button', { name: '切换到亮色模式' }).click()
+  await expect(page.locator('html')).toHaveClass(/\blight\b/)
+  await expect(selected.locator('svg')).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect.poll(contrast).toBeGreaterThan(4.5)
+})
+
 test('file manager navigates and performs common file operations', async ({ page }) => {
   const state = await backend(page)
   await page.getByRole('button', { name: '文件管理器', exact: true }).click()

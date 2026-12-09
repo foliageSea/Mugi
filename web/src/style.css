@@ -1502,6 +1502,9 @@
   background: var(--finder-selection);
   color: white;
 }
+.file-manager-sidebar nav button.active svg {
+  color: currentColor;
+}
 .file-manager-sidebar nav svg {
   width: 17px;
   height: 17px;
