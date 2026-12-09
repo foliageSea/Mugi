@@ -223,9 +223,19 @@ func TestBatchFileTransferRoute(t *testing.T) {
 	if moveResponse.Code != http.StatusOK || backend.renamed != [2]string{"/sdcard/Documents/a.txt", "/sdcard/Download/a.txt"} {
 		t.Fatalf("move status %d, renamed %#v, body %s", moveResponse.Code, backend.renamed, moveResponse.Body.String())
 	}
+
+	rootRequest := localRequest(http.MethodPost, "/api/devices/test/files/transfer", strings.NewReader(
+		`{"paths":["/sdcard/Download/a.txt"],"destination":"/sdcard","mode":"move"}`,
+	))
+	rootRequest.Header.Set("Content-Type", "application/json")
+	rootResponse := httptest.NewRecorder()
+	router.ServeHTTP(rootResponse, rootRequest)
+	if rootResponse.Code != http.StatusOK || backend.renamed != [2]string{"/sdcard/Download/a.txt", "/sdcard/a.txt"} {
+		t.Fatalf("move to root status %d, renamed %#v, body %s", rootResponse.Code, backend.renamed, rootResponse.Body.String())
+	}
 }
 
-func TestFileListingProtectsStorageRoot(t *testing.T) {
+func TestFileListingSupportsStorageRoot(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	backend := &recordingFileBackend{}
 	router := New(backend, scrcpy.NewManager()).Router(http.FS(fstest.MapFS{
@@ -238,8 +248,14 @@ func TestFileListingProtectsStorageRoot(t *testing.T) {
 		"/api/devices/test/files?path=%2Fsdcard",
 		nil,
 	))
-	if root.Code != http.StatusBadRequest || backend.listed != "" {
+	if root.Code != http.StatusOK || backend.listed != "/sdcard" {
 		t.Fatalf("root status %d, listed %q", root.Code, backend.listed)
+	}
+
+	outside := httptest.NewRecorder()
+	router.ServeHTTP(outside, localRequest(http.MethodGet, "/api/devices/test/files?path=/sdcard/../data", nil))
+	if outside.Code != http.StatusBadRequest || backend.listed != "/sdcard" {
+		t.Fatalf("outside status %d, listed %q", outside.Code, backend.listed)
 	}
 
 	defaultPath := httptest.NewRecorder()

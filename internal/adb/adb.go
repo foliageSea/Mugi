@@ -377,7 +377,8 @@ func (c *Client) Pull(serial, remotePath string, w io.Writer) error {
 // ListFiles lists a remote directory.
 func (c *Client) ListFiles(serial, path string) ([]FileInfo, error) {
 	// stat -c is not available on all toybox builds; use ls -l parsing.
-	quoted := shellQuote(path)
+	// A trailing slash makes ls list the contents even when /sdcard is a symlink.
+	quoted := shellQuote(strings.TrimRight(path, "/") + "/")
 	out, err := c.Shell(serial, 15*time.Second, fmt.Sprintf("ls -l --time-style=+%%s %s 2>/dev/null || ls -l %s", quoted, quoted))
 	if err != nil {
 		return nil, err

@@ -63,6 +63,7 @@ async function usbPage(page: Page, photoVersion?: number) {
       c.charCodeAt(0),
     )
     const tree: Record<string, { name: string; size: bigint; mtime: bigint; type: number }[]> = {
+      '/sdcard': [{ name: 'Download', size: 0n, mtime: 1700000000n, type: 4 }],
       '/sdcard/Download': [
         { name: 'report.txt', size: 5n, mtime: 1700000000n, type: 8 },
         { name: 'photo.png', size: BigInt(image.length), mtime: 1700000000n, type: 8 },
@@ -795,6 +796,11 @@ test('USB-only desktop launches apps, transfers files and closes without Go requ
 
   await page.getByRole('button', { name: '文件管理器', exact: true }).click()
   await expect(page.getByRole('option', { name: '文件 report.txt' })).toBeVisible()
+  await page
+    .getByRole('complementary', { name: '常用位置' })
+    .getByRole('button', { name: '内部存储', exact: true })
+    .click()
+  await page.getByRole('option', { name: '文件夹 Download' }).dblclick()
   await page.getByRole('option', { name: '文件 report.txt' }).click()
   const downloadEvent = page.waitForEvent('download')
   await page.getByRole('button', { name: '下载所选文件' }).click()

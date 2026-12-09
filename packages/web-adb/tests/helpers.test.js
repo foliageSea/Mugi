@@ -24,6 +24,8 @@ test('shell arguments, labels and unlock checks handle real device output', () =
   ]) {
     assert.throws(() => storagePath(path))
   }
+  assert.equal(storagePath('/sdcard', true), '/sdcard')
+  assert.throws(() => storagePath('/sdcard/../data', true))
   assert.equal(storagePath('/sdcard/Download/报告.txt'), '/sdcard/Download/报告.txt')
   assert.throws(() => fileName('../test'))
   assert.deepEqual(

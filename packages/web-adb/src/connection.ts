@@ -428,7 +428,7 @@ export class WebUsbConnection {
   }
 
   async files(path: string, signal?: AbortSignal): Promise<{ files: RemoteFile[]; path: string }> {
-    path = storagePath(path)
+    path = storagePath(path, true)
     signal?.throwIfAborted()
     const sync = await abortable(this.adb.sync(), signal, (s) => s.dispose())
     const cancel = () => {
@@ -461,7 +461,7 @@ export class WebUsbConnection {
   ) {
     if (file.name.toLowerCase().endsWith('.apk'))
       return this.install(file, undefined, (value) => onProgress(value.loaded, value.total))
-    const path = `${storagePath(directory)}/${fileName(file.name)}`
+    const path = `${storagePath(directory, true)}/${fileName(file.name)}`
     const sync = await this.adb.sync()
     const reader = file.stream().getReader()
     let sent = 0
@@ -596,7 +596,7 @@ export class WebUsbConnection {
     return { path }
   }
   async transferFiles(paths: string[], destination: string, mode: 'copy' | 'move') {
-    destination = storagePath(destination)
+    destination = storagePath(destination, true)
     const commands = paths.map((item) => {
       const source = storagePath(item)
       const target = `${destination}/${fileName(source.split('/').at(-1) || '')}`

@@ -22,7 +22,8 @@ export const serverFileMissing = (log: string) =>
     log,
   )
 
-export function storagePath(path: string) {
+export function storagePath(path: string, allowRoot = false) {
+  if (allowRoot && path === '/sdcard') return path
   if (!path.startsWith('/sdcard/') || /[\r\n\0]/.test(path))
     throw new Error('路径必须位于手机共享存储目录内')
   const parts = path.split('/').filter(Boolean)

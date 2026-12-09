@@ -24,12 +24,16 @@ export interface TransferTask {
   error?: string
 }
 
-const ROOT = '/sdcard'
+export const INTERNAL_STORAGE_ROOT = '/sdcard'
+const ROOT = INTERNAL_STORAGE_ROOT
 const DEFAULT_PATH = `${ROOT}/Download`
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 
 function isNavigablePath(path: string) {
-  return path !== ROOT && path.startsWith(`${ROOT}/`)
+  return (
+    (path === ROOT || path.startsWith(`${ROOT}/`)) &&
+    !path.split('/').some((part) => part === '.' || part === '..')
+  )
 }
 
 export function useFileManager(serial: Ref<string>) {
@@ -66,11 +70,7 @@ export function useFileManager(serial: Ref<string>) {
   )
   const canBack = computed(() => historyIndex.value > 0)
   const canForward = computed(() => historyIndex.value < history.value.length - 1)
-  const canGoUp = computed(() => {
-    if (!isNavigablePath(currentPath.value)) return false
-    const parent = currentPath.value.slice(0, currentPath.value.lastIndexOf('/')) || ROOT
-    return parent !== ROOT
-  })
+  const canGoUp = computed(() => currentPath.value !== ROOT)
   const breadcrumbs = computed(() => {
     const parts = currentPath.value.slice(ROOT.length).split('/').filter(Boolean)
     return [
@@ -213,7 +213,7 @@ export function useFileManager(serial: Ref<string>) {
   async function load(path = currentPath.value) {
     if (!isNavigablePath(path)) {
       files.value = []
-      error.value = '不能打开内部存储根目录'
+      error.value = '路径必须位于手机内部存储目录内'
       return
     }
     controller?.abort()
@@ -229,7 +229,7 @@ export function useFileManager(serial: Ref<string>) {
       const resolvedPath = result.path || path
       if (!isNavigablePath(resolvedPath)) {
         files.value = []
-        error.value = '不能打开内部存储根目录'
+        error.value = '路径必须位于手机内部存储目录内'
         return
       }
       currentPath.value = resolvedPath
@@ -260,7 +260,7 @@ export function useFileManager(serial: Ref<string>) {
 
   async function navigate(path: string, record = true) {
     if (!isNavigablePath(path)) {
-      toast.error('不能打开内部存储根目录')
+      toast.error('路径必须位于手机内部存储目录内')
       return
     }
     if (record && path !== currentPath.value) {
@@ -287,9 +287,7 @@ export function useFileManager(serial: Ref<string>) {
 
   async function up() {
     if (!canGoUp.value) return
-    const parent = currentPath.value.slice(0, currentPath.value.lastIndexOf('/')) || ROOT
-    if (parent === ROOT) return
-    await navigate(parent)
+    await navigate(currentPath.value.slice(0, currentPath.value.lastIndexOf('/')))
   }
 
   async function createFolder(name: string) {

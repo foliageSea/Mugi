@@ -493,10 +493,6 @@ func (s *Server) listFiles(c *gin.Context) {
 		fail(c, http.StatusBadRequest, err)
 		return
 	}
-	if rp == storageRoot {
-		fail(c, http.StatusBadRequest, errors.New("cannot open the storage root"))
-		return
-	}
 	files, err := s.backend.ListFiles(serial, rp)
 	if err != nil {
 		fail(c, http.StatusBadGateway, err)
@@ -560,10 +556,7 @@ func (s *Server) transferFiles(c *gin.Context) {
 		return
 	}
 	destination, err := sanitizeRemotePath(req.Destination)
-	if err != nil || destination == storageRoot {
-		if err == nil {
-			err = errors.New("cannot transfer files to the storage root")
-		}
+	if err != nil {
 		fail(c, http.StatusBadRequest, err)
 		return
 	}

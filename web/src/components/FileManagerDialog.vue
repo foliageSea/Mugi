@@ -13,6 +13,7 @@ import {
   FolderOpen,
   FolderPlus,
   Grid2X2,
+  HardDrive,
   Eye,
   Image,
   Info,
@@ -50,7 +51,7 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { useFileManager } from '@/composables/useFileManager'
+import { INTERNAL_STORAGE_ROOT, useFileManager } from '@/composables/useFileManager'
 import type { TransferTask } from '@/composables/useFileManager'
 import {
   DropdownMenu,
@@ -140,6 +141,7 @@ function clearMedia() {
 }
 
 const locations = [
+  { label: '内部存储', path: INTERNAL_STORAGE_ROOT, icon: HardDrive },
   { label: '下载', path: '/sdcard/Download', icon: ArrowDownToLine },
   { label: '文档', path: '/sdcard/Documents', icon: FilePlus2 },
   { label: '图片', path: '/sdcard/Pictures', icon: Image },
@@ -781,6 +783,7 @@ function keyboard(event: KeyboardEvent) {
           v-for="location in locations"
           :key="location.path"
           :class="{ active: manager.currentPath.value === location.path }"
+          :aria-current="manager.currentPath.value === location.path ? 'location' : undefined"
           @click="manager.navigate(location.path)"
         >
           <component :is="location.icon" />
@@ -794,11 +797,7 @@ function keyboard(event: KeyboardEvent) {
         <nav class="file-breadcrumbs" aria-label="当前文件路径">
           <template v-for="(crumb, index) in manager.breadcrumbs.value" :key="crumb.path">
             <ChevronRight v-if="index" aria-hidden="true" />
-            <span v-if="index === 0" class="file-breadcrumb-root" aria-disabled="true">
-              {{ crumb.label }}
-            </span>
             <button
-              v-else
               :aria-current="index === manager.breadcrumbs.value.length - 1 ? 'page' : undefined"
               @click="manager.navigate(crumb.path)"
             >

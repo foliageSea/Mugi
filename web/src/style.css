@@ -1548,15 +1548,6 @@
   white-space: nowrap;
   font-size: 11px;
 }
-.file-breadcrumbs .file-breadcrumb-root {
-  min-width: 0;
-  max-width: 150px;
-  padding: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-}
 .file-breadcrumbs button:hover,
 .file-breadcrumbs button[aria-current='page'] {
   color: var(--foreground);

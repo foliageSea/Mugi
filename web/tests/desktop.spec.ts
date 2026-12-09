@@ -1847,6 +1847,7 @@ test('file manager shows location shortcuts without a storage card at desktop an
   const sidebar = page.getByRole('complementary', { name: '常用位置' })
   for (const width of [1200, 390]) {
     await page.setViewportSize({ width, height: 800 })
+    await expect(sidebar.getByRole('button', { name: '内部存储', exact: true })).toBeInViewport()
     await expect(sidebar.getByRole('button', { name: '下载', exact: true })).toBeVisible()
     await expect(sidebar.getByText('共享存储空间')).toHaveCount(0)
   }
@@ -1860,9 +1861,24 @@ test('file manager navigates and performs common file operations', async ({ page
     'class',
     /active/,
   )
-  await expect(page.getByRole('button', { name: '内部存储', exact: true })).toHaveCount(0)
-  await expect(page.locator('.file-breadcrumb-root')).toHaveAttribute('aria-disabled', 'true')
-  await expect(page.getByRole('button', { name: '返回上一级' })).toBeDisabled()
+  const sidebar = page.getByRole('complementary', { name: '常用位置' })
+  const storage = sidebar.getByRole('button', { name: '内部存储', exact: true })
+  const breadcrumbs = page.getByRole('navigation', { name: '当前文件路径' })
+  const up = page.getByRole('button', { name: '返回上一级' })
+  await storage.click()
+  await expect.poll(() => state.fileReads.at(-1)).toBe('/sdcard')
+  await expect(storage).toHaveAttribute('aria-current', 'location')
+  await expect(up).toBeDisabled()
+  await page.getByRole('option', { name: '文件夹 Download' }).dblclick()
+  await expect.poll(() => state.fileReads.at(-1)).toBe('/sdcard/Download')
+  await breadcrumbs.getByRole('button', { name: '内部存储', exact: true }).click()
+  await expect.poll(() => state.fileReads.at(-1)).toBe('/sdcard')
+  await page.getByRole('button', { name: '后退' }).click()
+  await expect.poll(() => state.fileReads.at(-1)).toBe('/sdcard/Download')
+  await up.click()
+  await expect.poll(() => state.fileReads.at(-1)).toBe('/sdcard')
+  await sidebar.getByRole('button', { name: '下载', exact: true }).click()
+  await expect.poll(() => state.fileReads.at(-1)).toBe('/sdcard/Download')
 
   await page.getByRole('textbox', { name: '搜索当前文件夹' }).fill('report')
   await expect(page.getByRole('option', { name: '文件 report.txt' })).toBeVisible()
