@@ -48,6 +48,10 @@
   --finder-zoom: #28c840;
   --glass-highlight: #ffffff1f;
   --glass-shadow: #050b2045;
+  --window-border: rgb(255 255 255 / 12%);
+  --window-border-active: rgb(255 255 255 / 24%);
+  --window-shadow: 0 0 0 1px var(--window-border), 0 6px 18px rgb(0 0 0 / 28%);
+  --window-shadow-active: 0 0 0 1px var(--window-border-active), 0 14px 32px rgb(0 0 0 / 42%);
   --wallpaper-blue: #254f86;
   --wallpaper-violet: #514774;
   --wallpaper-teal: #1d4c62;
@@ -92,6 +96,10 @@
   --finder-folder: #236b9d;
   --glass-highlight: #ffffffa8;
   --glass-shadow: #263f6533;
+  --window-border: rgb(32 42 58 / 12%);
+  --window-border-active: rgb(32 42 58 / 20%);
+  --window-shadow: 0 0 0 1px var(--window-border), 0 8px 22px var(--glass-shadow);
+  --window-shadow-active: 0 0 0 1px var(--window-border-active), 0 16px 36px var(--glass-shadow);
   --wallpaper-blue: #a6c7ef;
   --wallpaper-violet: #d0c4ee;
   --wallpaper-teal: #b1dbde;
@@ -1042,7 +1050,8 @@
   border-radius: 10px;
   overflow: hidden;
   background: var(--surface);
-  box-shadow: 0 12px 38px var(--glass-shadow);
+  box-shadow: var(--window-shadow);
+  transition: box-shadow 140ms ease;
 }
 .window-frame-layout {
   height: 100%;
@@ -1052,7 +1061,13 @@
   flex-direction: column;
 }
 .window-frame.active {
-  box-shadow: 0 24px 64px var(--glass-shadow);
+  box-shadow: var(--window-shadow-active);
+}
+.window-frame:is(.window-maximized, :fullscreen) {
+  box-shadow: none;
+}
+.window-frame:not(.active) :is(.window-caption, .developer-window-title, .installer-window-title) {
+  color: var(--muted-foreground);
 }
 .window-frame.closing {
   opacity: 0.65;
