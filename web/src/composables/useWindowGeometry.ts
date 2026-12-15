@@ -16,6 +16,10 @@ export interface WindowGeometryOptions {
 export function useWindowGeometry(
   root: Ref<HTMLElement | undefined>,
   options: () => WindowGeometryOptions,
+  place?: (
+    size: { width: number; height: number },
+    bounds: { width: number; height: number },
+  ) => { x: number; y: number },
 ) {
   const rect = reactive({ x: 0, y: 24, width: 420, height: 820 })
   const maximized = ref(false)
@@ -179,15 +183,18 @@ export function useWindowGeometry(
     } = options()
     if (aspectRatio) {
       fit(Math.min(420, Math.max(180, (bounds.height - chrome.height - 48) * aspectRatio)))
-      rect.x = Math.round((bounds.width - rect.width) / 2)
-      rect.y = Math.round((bounds.height - rect.height) / 2)
+      const position = place?.({ width: rect.width, height: rect.height }, bounds)
+      rect.x = position ? position.x : Math.round((bounds.width - rect.width) / 2)
+      rect.y = position ? position.y : Math.round((bounds.height - rect.height) / 2)
       constrainWindowPosition(rect, bounds, options().titlebarHeight ?? 48)
     } else {
       rect.width = Math.min(size.width, bounds.width - margin * 2)
       rect.height = Math.min(size.height, bounds.height - margin * 2)
-      rect.x = Math.max(12, Math.round((bounds.width - rect.width) / 2))
-      rect.y = Math.max(12, Math.round((bounds.height - rect.height) / 2))
       fit()
+      const position = place?.({ width: rect.width, height: rect.height }, bounds)
+      rect.x = position ? position.x : Math.max(12, Math.round((bounds.width - rect.width) / 2))
+      rect.y = position ? position.y : Math.max(12, Math.round((bounds.height - rect.height) / 2))
+      constrainWindowPosition(rect, bounds, options().titlebarHeight ?? 48)
     }
     observer = new ResizeObserver(() => fit())
     if (root.value?.parentElement) observer.observe(root.value.parentElement)

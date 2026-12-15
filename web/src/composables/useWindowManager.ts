@@ -8,10 +8,16 @@ import {
   shallowRef,
   type InjectionKey,
 } from 'vue'
+import { cascadeWindowPosition, type WindowBounds, type WindowRect } from '@/lib/window-placement'
+
+export interface WindowPlacementRect extends WindowRect {
+  maximized?: boolean
+}
 
 interface WindowRegistration {
   focus: () => void
   activeLayer: number
+  getRect?: () => WindowPlacementRect
 }
 
 const windowManagerKey: InjectionKey<ReturnType<typeof createWindowManager>> =
@@ -81,6 +87,24 @@ function createWindowManager(focusDock: (id: string) => void) {
     return activeId.value === id ? (entries.value.get(id)?.activeLayer ?? 1) : 1
   }
 
+  function placeWindow(
+    size: WindowBounds,
+    bounds: WindowBounds,
+    options: { excludeId?: string; margin?: number } = {},
+  ) {
+    const orderedIds = [
+      ...visibleIds.value.filter((id) => !recent.includes(id)),
+      ...recent.filter((id) => visibleIds.value.includes(id)),
+    ]
+    const existing: WindowRect[] = []
+    for (const id of orderedIds) {
+      if (id === options.excludeId) continue
+      const rect = entries.value.get(id)?.getRect?.()
+      if (rect && !rect.maximized) existing.push(rect)
+    }
+    return cascadeWindowPosition({ size, bounds, existing, margin: options.margin })
+  }
+
   return {
     activeId: readonly(activeId),
     minimized: readonly(minimized),
@@ -92,6 +116,7 @@ function createWindowManager(focusDock: (id: string) => void) {
     minimizeWindow,
     toggleDesktop,
     zIndex,
+    placeWindow,
   }
 }
 

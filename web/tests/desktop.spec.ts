@@ -2394,3 +2394,32 @@ test('file manager fits a mobile viewport', async ({ page }) => {
   await expect(page.getByRole('button', { name: '下载', exact: true }).last()).toBeVisible()
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390)
 })
+
+test('cascades newly opened windows down and right from the active window', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await backend(page)
+
+  await page.getByRole('button', { name: '关于设备', exact: true }).click()
+  const deviceWindow = page.locator('.window-frame[data-window-id="device-tools"]')
+  await expect(deviceWindow).toBeVisible()
+  await expect(deviceWindow).not.toHaveClass(/window-motion-enter-active/)
+  const first = (await deviceWindow.boundingBox())!
+
+  await page.getByRole('button', { name: '安装应用', exact: true }).click()
+  const installerWindow = page.locator('.window-frame[data-window-id="app-installer"]')
+  await expect(installerWindow).toBeVisible()
+  await expect(installerWindow).not.toHaveClass(/window-motion-enter-active/)
+  const second = (await installerWindow.boundingBox())!
+
+  expect(Math.round(second.x - first.x)).toBe(32)
+  expect(Math.round(second.y - first.y)).toBe(32)
+
+  await page.getByRole('button', { name: '终端', exact: true }).click()
+  const terminalWindow = page.locator('.window-frame[data-window-id="developer-terminal"]')
+  await expect(terminalWindow).toBeVisible()
+  await expect(terminalWindow).not.toHaveClass(/window-motion-enter-active/)
+  const third = (await terminalWindow.boundingBox())!
+
+  expect(Math.round(third.x - second.x)).toBe(32)
+  expect(Math.round(third.y - second.y)).toBe(32)
+})

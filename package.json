@@ -11,7 +11,7 @@
     "build": "npm run typecheck && vite build --config web/vite.config.ts",
     "build:windows": "node scripts/build-windows.mjs",
     "build:macos": "node scripts/build-macos.mjs",
-    "test": "npm run test --workspace @mugi/web-adb && node --test web/src/lib/scrcpy/*.test.js",
+    "test": "npm run test --workspace @mugi/web-adb && node --test web/src/lib/scrcpy/*.test.js web/src/lib/*.test.js",
     "test:package": "npm run build:packages && node scripts/test-web-adb-package.mjs",
     "pretest:e2e": "npm run build:packages",
     "test:e2e": "playwright test --config web/playwright.config.ts",

@@ -37,7 +37,11 @@ const { windowControlStyle } = useWindowControls()
 const active = computed(() => manager.activeId.value === props.id)
 const minimized = computed(() => manager.minimized.value.includes(props.id))
 const { rect, fit, start, stop, resizeKey, maximized, toggleMaximize, manipulating } =
-  useWindowGeometry(root, () => props.geometry)
+  useWindowGeometry(
+    root,
+    () => props.geometry,
+    (size, bounds) => manager.placeWindow(size, bounds, { excludeId: props.id }),
+  )
 const label = computed(() => props.controlLabel ?? `${props.title}窗口`)
 const zoomControlLabel = computed(
   () =>
@@ -96,7 +100,17 @@ watch(
 )
 let unregister: (() => void) | undefined
 onMounted(() => {
-  unregister = manager.register(props.id, { focus, activeLayer: props.activeLayer })
+  unregister = manager.register(props.id, {
+    focus,
+    activeLayer: props.activeLayer,
+    getRect: () => ({
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      maximized: maximized.value,
+    }),
+  })
 })
 onBeforeUnmount(() => unregister?.())
 defineExpose({ fullscreen, focus })
