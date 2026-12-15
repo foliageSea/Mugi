@@ -223,7 +223,9 @@ onBeforeUnmount(() => {
               <dt>
                 <HardDrive aria-hidden="true" />
                 <span>存储</span>
-                <code v-if="primaryStorage">{{ primaryStorage.path }}</code>
+                <code v-if="primaryStorage" :title="primaryStorage.path">
+                  {{ primaryStorage.path }}
+                </code>
               </dt>
               <dd v-if="primaryStorage">
                 <span class="device-about-metric">
@@ -473,11 +475,11 @@ onBeforeUnmount(() => {
   --gauge-fill: var(--primary);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 14px 16px;
-  border: 1px solid var(--border);
+  border: 1px solid light-dark(var(--border), rgb(255 255 255 / 10%));
   border-radius: var(--radius-md);
-  background-color: var(--card);
+  background-color: light-dark(var(--card), rgb(255 255 255 / 4%));
   color: var(--card-foreground);
 }
 
@@ -495,13 +497,19 @@ onBeforeUnmount(() => {
 
 .device-about-spec dt {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  height: 20px;
   color: var(--muted-foreground);
   font-size: 12.5px;
   font-weight: 500;
+}
+
+.device-about-spec dt > span {
+  flex: none;
+  white-space: nowrap;
 }
 
 .device-about-spec dt svg {
@@ -513,6 +521,10 @@ onBeforeUnmount(() => {
 
 .device-about-spec dt code {
   margin-inline-start: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted-foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
@@ -531,24 +543,29 @@ onBeforeUnmount(() => {
   font-size: clamp(19px, 3cqi, 22px);
   font-weight: 650;
   letter-spacing: -0.02em;
-  line-height: 1.2;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 .device-about-spec-sub {
   display: grid;
-  gap: 6px;
+  gap: 10px;
 }
 
 .device-about-metric {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: baseline;
   gap: 0 6px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .device-about-note {
   color: var(--muted-foreground);
   font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 .device-about-gauge {
@@ -556,7 +573,7 @@ onBeforeUnmount(() => {
   height: 3px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--muted);
+  background: light-dark(var(--muted), rgb(255 255 255 / 10%));
 }
 
 .device-about-gauge > span {
@@ -700,7 +717,7 @@ onBeforeUnmount(() => {
   height: 3px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--muted);
+  background: light-dark(var(--muted), rgb(255 255 255 / 10%));
 }
 
 .device-about-mount-bar > span {
