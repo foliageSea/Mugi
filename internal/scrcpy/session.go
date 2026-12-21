@@ -29,7 +29,7 @@ var serverBinary []byte
 func ServerBinary() []byte { return serverBinary }
 
 // ServerVersion must match the vendored scrcpy-server binary exactly.
-const ServerVersion = "4.1"
+const ServerVersion = "5.1"
 
 const remoteServerPath = "/data/local/tmp/mugi/scrcpy-server"
 

@@ -1,7 +1,7 @@
 mugi Web ADB
 Copyright 2026 Mugi contributors
 
-This product includes scrcpy-server v4.1 from the scrcpy project:
+This product includes scrcpy-server v5.1 from the scrcpy project:
 https://github.com/Genymobile/scrcpy
 Copyright (C) 2018 Genymobile
 Licensed under the Apache License, Version 2.0.
@@ -9,4 +9,4 @@ Licensed under the Apache License, Version 2.0.
 Vendored file:
   assets/scrcpy-server.bin (published as dist/assets/scrcpy-server.bin)
 SHA-256:
-  deacb991ed2509715160ffdc7907e47b4160eb30d1566217e9047fd5b8850cae
+  7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739

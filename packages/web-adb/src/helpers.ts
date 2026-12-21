@@ -2,7 +2,7 @@ import type { AndroidApp, SessionOptions } from './types.js'
 import type { ScrcpyAudioCodec } from './scrcpy/audio-error.js'
 
 export const SERVER_PATH = '/data/local/tmp/mugi/scrcpy-server'
-export const SERVER_VERSION = '4.1'
+export const SERVER_VERSION = '5.1'
 export const isWebUsbSerial = (serial: string) => serial.startsWith('webusb:')
 export const shellQuote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`
 

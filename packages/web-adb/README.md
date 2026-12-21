@@ -93,14 +93,14 @@ session.start()
 scrcpy 子入口还提供 `ControlEncoder`、`StreamParser`、`VideoPlayer`、`AudioPlayer` 和输入处理，
 可供其他传输方式复用。仅导入主入口不会加载这些播放和输入模块。
 
-包内含 scrcpy-server **4.1**，使用标准 `new URL(..., import.meta.url)` 加载静态资源。
+包内含 scrcpy-server **5.1**，使用标准 `new URL(..., import.meta.url)` 加载静态资源。
 支持该资源模式的打包器（如 Vite）会处理资源 URL。宿主必须部署生成的资源文件。
 若打包器不支持此模式，或需要自定义资源位置，可在连接时注入：
 
 ```ts
 const connection = await connectWebUsb(undefined, console.log, {
   serverSource: async () => {
-    const response = await fetch('/assets/scrcpy-server-4.1.bin')
+    const response = await fetch('/assets/scrcpy-server-5.1.bin')
     if (!response.ok) throw new Error('Cannot load scrcpy-server')
     return new Uint8Array(await response.arrayBuffer())
   },

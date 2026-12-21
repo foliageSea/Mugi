@@ -1,6 +1,6 @@
 import { sha256Hex } from './helpers.js'
 
-/** A custom loader must return the bundled scrcpy version (4.1). */
+/** A custom loader must return the bundled scrcpy version (5.1). */
 export type ServerSource = () => Promise<Uint8Array>
 
 let binary: Promise<Uint8Array> | undefined

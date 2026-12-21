@@ -479,7 +479,7 @@ var (
 
 func (c *Client) appsViaScrcpyServer(serial string) ([]App, error) {
 	cmd := hostexec.Command(c.Bin, "-s", serial, "shell",
-		"CLASSPATH=/data/local/tmp/mugi/scrcpy-server app_process / com.genymobile.scrcpy.Server 4.1 list_apps=true cleanup=false log_level=info")
+		"CLASSPATH=/data/local/tmp/mugi/scrcpy-server app_process / com.genymobile.scrcpy.Server 5.1 list_apps=true cleanup=false log_level=info")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

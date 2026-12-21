@@ -230,7 +230,7 @@ npm run test:e2e
 | [`@mugi/web-adb`](packages/web-adb/README.md) | 独立 WebUSB ADB SDK，提供 ESM、类型声明和 scrcpy 子入口 |
 | [`web/tests`](web/tests) | Playwright 浏览器交互回归测试 |
 
-系统 ADB 模式下，浏览器通过 HTTP 和 WebSocket 与 Go 服务通信，Go 服务再通过 ADB 连接设备。WebUSB 模式由浏览器通过 Tango ADB 直连设备，不经过后端。两者使用 scrcpy 4.1；升级嵌入的服务端时需同步更新客户端协议解析器。SDK 修改后可用 `npm run build:packages` 重建，或用 `npm test --workspace @mugi/web-adb` 单独测试。
+系统 ADB 模式下，浏览器通过 HTTP 和 WebSocket 与 Go 服务通信，Go 服务再通过 ADB 连接设备。WebUSB 模式由浏览器通过 Tango ADB 直连设备，不经过后端。两者使用 scrcpy 5.1；升级嵌入的服务端时需同步更新客户端协议解析器。SDK 修改后可用 `npm run build:packages` 重建，或用 `npm test --workspace @mugi/web-adb` 单独测试。
 
 [应用图标源文件](web/public/mugi.svg) 同时用于本 README 和浏览器标签页。修改后运行 `npx playwright install chromium` 和 `node scripts/generate-app-icons.mjs` 可同步生成 Windows 与 macOS 图标。启动器显示的则是手机应用的图标：两种连接方式均使用内嵌的 [DEX 提取工具](internal/adb/app-icons/README.md)，无需安装 helper APK。
 
