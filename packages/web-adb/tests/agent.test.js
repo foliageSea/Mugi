@@ -113,6 +113,62 @@ test('WebUSB agent supports apps-list, batch icons, search, thumbnail, and media
     if (cmd.includes("'thumbnail'")) return jpegBytes
     if (cmd.includes("'media-scan'"))
       return JSON.stringify({ ok: true, path: '/sdcard/DCIM/photo.jpg' })
+    if (cmd.includes("'ui-hierarchy'"))
+      return JSON.stringify({
+        width: 1080,
+        height: 2400,
+        packageName: 'com.android.settings',
+        nodeCount: 1,
+        truncated: false,
+        root: {
+          index: 0,
+          id: 'android:id/content',
+          className: 'android.widget.FrameLayout',
+          packageName: 'com.android.settings',
+          text: '',
+          contentDesc: '',
+          bounds: [0, 0, 1080, 2400],
+          clickable: false,
+          enabled: true,
+          checked: false,
+          focused: false,
+          scrollable: false,
+          visible: true,
+          children: [],
+        },
+      })
+    if (cmd.includes("'processes'"))
+      return JSON.stringify({
+        totalMemoryKb: 8388608,
+        availableMemoryKb: 4194304,
+        lowMemory: false,
+        processes: [
+          {
+            pid: 1001,
+            uid: 10123,
+            processName: 'com.example.app',
+            packageName: 'com.example.app',
+            appName: '示例应用',
+            importance: 'foreground',
+            pssKb: 51200,
+            rssKb: 64000,
+            threads: 18,
+          },
+        ],
+      })
+    if (cmd.includes("'displays'"))
+      return JSON.stringify({
+        displays: [
+          {
+            id: 0,
+            name: 'Built-in Screen',
+            width: 1080,
+            height: 2400,
+            densityDpi: 420,
+            state: 2,
+          },
+        ],
+      })
     return ''
   })
 
@@ -132,4 +188,13 @@ test('WebUSB agent supports apps-list, batch icons, search, thumbnail, and media
 
   const scan = await connection.mediaScan('/sdcard/DCIM/photo.jpg')
   assert.equal(scan.ok, true)
+
+  const hierarchy = await connection.uiHierarchy()
+  assert.equal(hierarchy.root.id, 'android:id/content')
+
+  const procs = await connection.agentProcesses()
+  assert.equal(procs.processes[0].appName, '示例应用')
+
+  const displays = await connection.agentDisplays()
+  assert.equal(displays[0].name, 'Built-in Screen')
 })

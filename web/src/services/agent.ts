@@ -2,10 +2,14 @@ import type {
   AgentApp,
   AgentAppDetails,
   AgentControlState,
+  AgentDisplayInfo,
   AgentEventFrame,
   AgentEventListener,
   AgentFileSearchResult,
   AgentMediaScanResult,
+  AgentNotificationEvent,
+  AgentProcessSnapshot,
+  AgentUiHierarchy,
   AgentVolumeStream,
 } from '@mugi/web-adb'
 import { requireWebUsbConnection } from './webusb'
@@ -20,11 +24,17 @@ export type {
   AgentAppDetails,
   AgentControlState,
   AgentBluetoothDevice,
+  AgentDisplayInfo,
   AgentEventFrame,
   AgentEventListener,
   AgentFileSearchEntry,
   AgentFileSearchResult,
   AgentMediaScanResult,
+  AgentNotificationEvent,
+  AgentProcessEntry,
+  AgentProcessSnapshot,
+  AgentUiHierarchy,
+  AgentUiNode,
   AgentVolumeStream,
 } from '@mugi/web-adb'
 
@@ -185,6 +195,37 @@ export async function setDeviceClipboard(
     body: JSON.stringify({ text }),
     signal,
   })
+}
+
+export async function fetchUiHierarchy(
+  serial: string,
+  signal?: AbortSignal,
+): Promise<AgentUiHierarchy> {
+  const usb = requireWebUsbConnection(serial)
+  if (usb) return usb.uiHierarchy(signal)
+  return requestJson<AgentUiHierarchy>(`${devicePath(serial)}/agent/ui-hierarchy`, { signal })
+}
+
+export async function fetchAgentProcesses(
+  serial: string,
+  signal?: AbortSignal,
+): Promise<AgentProcessSnapshot> {
+  const usb = requireWebUsbConnection(serial)
+  if (usb) return usb.agentProcesses(signal)
+  return requestJson<AgentProcessSnapshot>(`${devicePath(serial)}/agent/processes`, { signal })
+}
+
+export async function fetchAgentDisplays(
+  serial: string,
+  signal?: AbortSignal,
+): Promise<AgentDisplayInfo[]> {
+  const usb = requireWebUsbConnection(serial)
+  if (usb) return usb.agentDisplays(signal)
+  const data = await requestJson<{ displays?: AgentDisplayInfo[] }>(
+    `${devicePath(serial)}/agent/displays`,
+    { signal },
+  )
+  return Array.isArray(data.displays) ? data.displays : []
 }
 
 export function connectAgentEvents(

@@ -10,9 +10,11 @@ import apps from '@/assets/dock/apps.svg'
 import logcat from '@/assets/dock/logcat.svg'
 
 const icons = { launcher, mirror, files, installer, performance, terminal, apps, logcat }
-defineProps<{ name: keyof typeof icons | 'device' }>()
+defineProps<{ name: keyof typeof icons | 'device' | 'inspector' | 'profiler' }>()
 
 const deviceGradient = `dock-device-${useId()}`
+const inspectorGradient = `dock-inspector-${useId()}`
+const profilerGradient = `dock-profiler-${useId()}`
 </script>
 
 <template>
@@ -43,6 +45,56 @@ const deviceGradient = `dock-device-${useId()}`
       stroke-width="2.6"
       stroke-linecap="round"
     />
+  </svg>
+  <svg
+    v-else-if="name === 'inspector'"
+    class="dock-art"
+    viewBox="4 4 56 56"
+    fill="none"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <defs>
+      <linearGradient :id="inspectorGradient" x2="0" y2="1">
+        <stop stop-color="#38bdf8" />
+        <stop offset="1" stop-color="#4f46e5" />
+      </linearGradient>
+    </defs>
+    <rect x="4" y="4" width="56" height="56" rx="14" :fill="`url(#${inspectorGradient})`" />
+    <rect
+      x="14"
+      y="14"
+      width="36"
+      height="36"
+      rx="7"
+      stroke="#ffffff"
+      stroke-width="2.6"
+      stroke-dasharray="5 3.5"
+      opacity="0.9"
+    />
+    <rect x="21" y="21" width="14" height="10" rx="2.5" fill="#ffffff" opacity="0.95" />
+    <rect x="21" y="34" width="22" height="9" rx="2.5" fill="#e0f2fe" opacity="0.88" />
+    <circle cx="41" cy="26" r="4" fill="#fde047" />
+  </svg>
+  <svg
+    v-else-if="name === 'profiler'"
+    class="dock-art"
+    viewBox="4 4 56 56"
+    fill="none"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <defs>
+      <linearGradient :id="profilerGradient" x2="0" y2="1">
+        <stop stop-color="#34d399" />
+        <stop offset="1" stop-color="#0f766e" />
+      </linearGradient>
+    </defs>
+    <rect x="4" y="4" width="56" height="56" rx="14" :fill="`url(#${profilerGradient})`" />
+    <rect x="14" y="33" width="7" height="15" rx="2.5" fill="#ecfdf5" opacity="0.85" />
+    <rect x="24" y="24" width="7" height="24" rx="2.5" fill="#ffffff" opacity="0.95" />
+    <rect x="34" y="17" width="7" height="31" rx="2.5" fill="#a7f3d0" />
+    <rect x="44" y="28" width="7" height="20" rx="2.5" fill="#ffffff" opacity="0.9" />
   </svg>
   <img v-else class="dock-art" :src="icons[name]" alt="" aria-hidden="true" draggable="false" />
 </template>

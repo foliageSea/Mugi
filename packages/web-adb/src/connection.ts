@@ -36,8 +36,11 @@ import {
   filterBatchIconPackages,
   type AgentApp,
   type AgentAppDetails,
+  type AgentDisplayInfo,
   type AgentFileSearchResult,
   type AgentMediaScanResult,
+  type AgentProcessSnapshot,
+  type AgentUiHierarchy,
 } from './agent.js'
 import {
   WebUsbAgentDaemon,
@@ -658,6 +661,39 @@ export class WebUsbConnection {
       await this.agentCall('clipboard-set', { text }, signal)
     } catch {
       await this.runAgentText('clipboard-set', [text], signal, 10000, 64 << 10)
+    }
+  }
+
+  async uiHierarchy(signal?: AbortSignal): Promise<AgentUiHierarchy> {
+    try {
+      return await this.agentCall<AgentUiHierarchy>('ui-hierarchy', undefined, signal, 20000)
+    } catch {
+      const raw = await this.runAgentText('ui-hierarchy', [], signal, 20000)
+      return JSON.parse(raw) as AgentUiHierarchy
+    }
+  }
+
+  async agentProcesses(signal?: AbortSignal): Promise<AgentProcessSnapshot> {
+    try {
+      return await this.agentCall<AgentProcessSnapshot>('processes', undefined, signal, 15000)
+    } catch {
+      const raw = await this.runAgentText('processes', [], signal, 15000)
+      return JSON.parse(raw) as AgentProcessSnapshot
+    }
+  }
+
+  async agentDisplays(signal?: AbortSignal): Promise<AgentDisplayInfo[]> {
+    try {
+      const res = await this.agentCall<{ displays?: AgentDisplayInfo[] }>(
+        'displays',
+        undefined,
+        signal,
+      )
+      return Array.isArray(res.displays) ? res.displays : []
+    } catch {
+      const raw = await this.runAgentText('displays', [], signal, 10000, 256 << 10)
+      const parsed = JSON.parse(raw) as { displays?: AgentDisplayInfo[] }
+      return Array.isArray(parsed.displays) ? parsed.displays : []
     }
   }
 

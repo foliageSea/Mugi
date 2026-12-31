@@ -86,6 +86,70 @@ export interface AgentMediaScanResult {
   uri?: string
 }
 
+export interface AgentUiNode {
+  index: number
+  id: string
+  className: string
+  packageName: string
+  text: string
+  contentDesc: string
+  bounds: [number, number, number, number]
+  clickable: boolean
+  enabled: boolean
+  checked: boolean
+  focused: boolean
+  scrollable: boolean
+  visible: boolean
+  children: AgentUiNode[]
+}
+
+export interface AgentUiHierarchy {
+  width: number
+  height: number
+  packageName: string
+  nodeCount: number
+  truncated: boolean
+  root: AgentUiNode | null
+}
+
+export interface AgentProcessEntry {
+  pid: number
+  uid: number
+  processName: string
+  packageName: string
+  appName: string
+  importance: string
+  pssKb: number
+  rssKb: number
+  threads: number
+}
+
+export interface AgentProcessSnapshot {
+  totalMemoryKb: number
+  availableMemoryKb: number
+  lowMemory: boolean
+  processes: AgentProcessEntry[]
+}
+
+export interface AgentDisplayInfo {
+  id: number
+  name: string
+  width: number
+  height: number
+  densityDpi: number
+  state: number
+}
+
+export interface AgentNotificationEvent {
+  id: string
+  packageName: string
+  appName: string
+  title: string
+  text: string
+  isToast: boolean
+  ts: number
+}
+
 export function agentCommand(dexPath: string, subcommand: string, args: string[] = []) {
   return [
     'CLASSPATH=' + shellQuote(dexPath),

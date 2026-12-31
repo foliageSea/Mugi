@@ -41,25 +41,38 @@ public final class DaemonServer {
         caps.put("control");
         caps.put("clipboard");
         caps.put("events");
+        caps.put("ui");
+        caps.put("notifications");
+        caps.put("profiler");
         ready.put("capabilities", caps);
         writeLine(ready);
+
+        try {
+            UiAgent.startNotificationListener(context, item -> emitEvent("notification", item));
+        } catch (Exception | LinkageError ignored) {
+            // UiAutomation may already be claimed by another tool; keep daemon running.
+        }
 
         Thread watcher = new Thread(() -> watchLoop(context), "mugi-agent-watcher");
         watcher.setDaemon(true);
         watcher.start();
 
-        BufferedReader reader = new BufferedReader(
-                new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        String line;
-        while (running.get() && (line = reader.readLine()) != null) {
-            line = line.trim();
-            if (line.isEmpty()) {
-                continue;
+        try {
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(System.in, StandardCharsets.UTF_8));
+            String line;
+            while (running.get() && (line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                handleRequestLine(context, line);
             }
-            handleRequestLine(context, line);
+        } finally {
+            running.set(false);
+            watcher.interrupt();
+            UiAgent.disconnect();
         }
-        running.set(false);
-        watcher.interrupt();
     }
 
     private void handleRequestLine(Context context, String line) {
@@ -136,6 +149,12 @@ public final class DaemonServer {
                 return DeviceAgent.getClipboard(context);
             case "clipboard-set":
                 return DeviceAgent.setClipboard(context, params.optString("text", ""));
+            case "ui-hierarchy":
+                return UiAgent.dumpHierarchy(context);
+            case "processes":
+                return ProcessProfiler.listProcesses(context);
+            case "displays":
+                return UiAgent.listDisplays(context);
             default:
                 throw new IllegalArgumentException("unknown method: " + method);
         }

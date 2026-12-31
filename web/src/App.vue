@@ -21,6 +21,7 @@ import DockIcon from '@/components/DockIcon.vue'
 import DockButton from '@/components/DockButton.vue'
 import DeviceControlCenter from '@/components/DeviceControlCenter.vue'
 import ClipboardPopover from '@/components/ClipboardPopover.vue'
+import NotificationCenter from '@/components/NotificationCenter.vue'
 import {
   Dialog,
   DialogContent,
@@ -122,6 +123,8 @@ const fileManagerId = 'file-manager'
 const installerId = 'app-installer'
 const terminalId = 'developer-terminal'
 const logcatId = 'developer-logcat'
+const inspectorId = 'developer-inspector'
+const profilerId = 'developer-profiler'
 const shortcutsOpen = ref(false)
 const wallpaperOpen = ref(false)
 const settingsOpen = ref(false)
@@ -148,14 +151,59 @@ const performanceVisible = computed(
 const performanceSample = ref<MetricSample>()
 const terminalOpen = ref(false)
 const logcatOpen = ref(false)
+const inspectorOpen = ref(false)
+const profilerOpen = ref(false)
 const deviceToolsOpen = ref(false)
 const controlContext = ref(0)
 const controlContextKey = computed(() => String(controlContext.value))
 const controlsConnected = computed(
   () => connected.value && !!serial.value && !switchingTransport.value,
 )
-const { agentState, clipboardText, clipboardHistory, refreshClipboard, pushClipboard } =
-  useDeviceAgent(serial, controlsConnected)
+const {
+  agentState,
+  clipboardText,
+  clipboardHistory,
+  notifications,
+  unreadNotifications,
+  notificationsMuted,
+  markNotificationsRead,
+  clearNotifications,
+  dismissNotification,
+  onAgentEvent,
+  refreshClipboard,
+  pushClipboard,
+} = useDeviceAgent(serial, controlsConnected)
+
+function openNotificationApp(packageName: string) {
+  if (!packageName || !connected.value) return
+  const matched = allApps.value.find((a) => a.package === packageName)
+  void launch(
+    matched ?? {
+      name: packageName,
+      package: packageName,
+      system: false,
+      launchable: true,
+    },
+  )
+}
+
+const stopNotificationToast = onAgentEvent((frame) => {
+  if (frame.event !== 'notification' || notificationsMuted.value) return
+  const data = frame.data as
+    { title?: string; text?: string; appName?: string; packageName?: string } | undefined
+  if (!data) return
+  const title = data.title || data.appName || '新通知'
+  toast(title, {
+    description: data.text || data.appName || '',
+    action: data.packageName
+      ? {
+          label: '打开应用',
+          onClick: () => openNotificationApp(data.packageName!),
+        }
+      : undefined,
+  })
+})
+onBeforeUnmount(() => stopNotificationToast())
 watch([serial, transport, connected, switchingTransport, webUsb], () => controlContext.value++, {
   flush: 'sync',
 })
@@ -177,20 +225,26 @@ async function deviceRebooted(contextKey: string) {
   windows.value = windows.value.filter((window) => !matches(window))
   terminalOpen.value = false
   logcatOpen.value = false
+  inspectorOpen.value = false
+  profilerOpen.value = false
   if (mode === 'webusb') await disconnectWebUsb()
   else {
     await Promise.allSettled(sessions.map((w) => stopCastSession(w.info)))
     if (contextKey === controlContextKey.value) await refreshDevices()
   }
 }
-function openDeveloper(mode: 'terminal' | 'logcat') {
+function openDeveloper(mode: 'terminal' | 'logcat' | 'inspector' | 'profiler') {
   if (mode === 'terminal') terminalOpen.value = true
-  else logcatOpen.value = true
+  else if (mode === 'logcat') logcatOpen.value = true
+  else if (mode === 'inspector') inspectorOpen.value = true
+  else profilerOpen.value = true
   focusWindow(`developer-${mode}`)
 }
-function closeDeveloper(mode: 'terminal' | 'logcat') {
+function closeDeveloper(mode: 'terminal' | 'logcat' | 'inspector' | 'profiler') {
   if (mode === 'terminal') terminalOpen.value = false
-  else logcatOpen.value = false
+  else if (mode === 'logcat') logcatOpen.value = false
+  else if (mode === 'inspector') inspectorOpen.value = false
+  else profilerOpen.value = false
 }
 watch(
   [serial, transport, connected],
@@ -198,6 +252,8 @@ watch(
     performanceSample.value = undefined
     terminalOpen.value = false
     logcatOpen.value = false
+    inspectorOpen.value = false
+    profilerOpen.value = false
     installOpen.value = false
     deviceToolsOpen.value = false
     appManagerOpen.value = false
@@ -512,6 +568,17 @@ onBeforeUnmount(() => {
           </svg>
           <span>{{ battery.percent }}%</span>
         </span>
+        <NotificationCenter
+          :connected="controlsConnected"
+          :notifications="notifications"
+          :unread="unreadNotifications"
+          :muted="notificationsMuted"
+          @update:muted="notificationsMuted = $event"
+          @read="markNotificationsRead"
+          @clear="clearNotifications"
+          @dismiss="dismissNotification"
+          @open-app="openNotificationApp"
+        />
         <ClipboardPopover
           :serial="serial"
           :connected="controlsConnected"
@@ -623,6 +690,24 @@ onBeforeUnmount(() => {
         @close="closeDeveloper('logcat')"
       />
       </Transition>
+      <!-- prettier-ignore -->
+      <Transition name="window-motion" appear>
+      <DeveloperWindow
+        v-if="inspectorOpen"
+        :serial="serial"
+        mode="inspector"
+        @close="closeDeveloper('inspector')"
+      />
+      </Transition>
+      <!-- prettier-ignore -->
+      <Transition name="window-motion" appear>
+      <DeveloperWindow
+        v-if="profilerOpen"
+        :serial="serial"
+        mode="profiler"
+        @close="closeDeveloper('profiler')"
+      />
+      </Transition>
       <div v-if="starting && !unlockOpen" class="starting-status" role="status">
         <LoaderCircle class="size-4 animate-spin" />
         <span>正在准备窗口…</span>
@@ -726,6 +811,28 @@ onBeforeUnmount(() => {
               @click="openDeveloper('logcat')"
             >
               <DockIcon name="logcat" />
+            </DockButton>
+            <DockButton
+              :data-running="inspectorOpen"
+              :data-active="activeId === inspectorId"
+              :data-window-id="inspectorId"
+              tooltip="布局检查器"
+              aria-label="布局检查器"
+              :disabled="!connected"
+              @click="openDeveloper('inspector')"
+            >
+              <DockIcon name="inspector" />
+            </DockButton>
+            <DockButton
+              :data-running="profilerOpen"
+              :data-active="activeId === profilerId"
+              :data-window-id="profilerId"
+              tooltip="进程分析"
+              aria-label="进程分析"
+              :disabled="!connected"
+              @click="openDeveloper('profiler')"
+            >
+              <DockIcon name="profiler" />
             </DockButton>
             <Separator
               v-if="windows.length"

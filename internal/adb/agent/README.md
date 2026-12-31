@@ -28,7 +28,7 @@ CLASSPATH=/data/local/tmp/mugi/mugi-agent-<sha256>.dex app_process /system/bin d
 ```
 
 Supported subcommands:
-- `daemon`: persistent stdin/stdout NDJSON RPC + real-time event stream (`state`, `clipboard`) running inside one warm JVM.
+- `daemon`: persistent stdin/stdout NDJSON RPC + real-time event stream (`state`, `clipboard`, `notification`) running inside one warm JVM.
 - `apps-list`: JSON list of all installed packages for the foreground user with localized labels, versions, SDK levels, install timestamps, APK sizes, and split counts.
 - `app-icons-batch <pkg1> [pkg2 ...]`: renders up to 64 icons in one ART process and outputs JSON `{ "icons": { "<pkg>": "<base64-png>" } }`.
 - `app-details <pkg>`: structured package metadata, APK paths & sizes, runtime permissions with granted state, and exported components.
@@ -41,6 +41,9 @@ Supported subcommands:
 - `set-ringer-mode <normal|vibrate|silent>`: changes device ringer mode.
 - `set-night-mode <auto|yes|no>`: switches Android UI night mode.
 - `clipboard-get` / `clipboard-set <text>`: reads or writes primary device clipboard independently of scrcpy.
+- `ui-hierarchy`: dumps active window `AccessibilityNodeInfo` tree with screen bounds and attributes via `UiAutomation`.
+- `processes`: per-app running process snapshot with PSS/RSS memory, thread counts, and importance.
+- `displays`: active physical and virtual display metadata.
 
 ### Legacy Single-Icon Entry (`dev.mugi.icons.Main`)
 

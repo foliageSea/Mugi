@@ -70,3 +70,15 @@ func (b *AdbBackend) AgentSetClipboard(ctx context.Context, serial, text string)
 func (b *AdbBackend) SubscribeAgentEvents(ctx context.Context, serial string) (<-chan adb.AgentEvent, func(), error) {
 	return b.Adb.SubscribeAgentEvents(ctx, serial)
 }
+
+func (b *AdbBackend) AgentUiHierarchy(ctx context.Context, serial string) (*adb.AgentUiHierarchy, error) {
+	return b.Adb.AgentUiHierarchy(ctx, serial)
+}
+
+func (b *AdbBackend) AgentProcesses(ctx context.Context, serial string) (*adb.AgentProcessSnapshot, error) {
+	return b.Adb.AgentProcesses(ctx, serial)
+}
+
+func (b *AdbBackend) AgentDisplays(ctx context.Context, serial string) ([]adb.AgentDisplayInfo, error) {
+	return b.Adb.AgentDisplays(ctx, serial)
+}

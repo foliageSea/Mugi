@@ -3,16 +3,29 @@ import { computed, defineAsyncComponent } from 'vue'
 import WindowFrame from './WindowFrame.vue'
 const TerminalPanel = defineAsyncComponent(() => import('./TerminalPanel.vue'))
 const LogcatPanel = defineAsyncComponent(() => import('./LogcatPanel.vue'))
+const LayoutInspectorPanel = defineAsyncComponent(() => import('./LayoutInspectorPanel.vue'))
+const ProcessProfilerPanel = defineAsyncComponent(() => import('./ProcessProfilerPanel.vue'))
 
 const props = defineProps<{
   serial: string
-  mode: 'terminal' | 'logcat'
+  mode: 'terminal' | 'logcat' | 'inspector' | 'profiler'
 }>()
 const emit = defineEmits<{ close: [] }>()
-const title = computed(() => ({ terminal: '终端', logcat: 'Logcat' })[props.mode])
-const initialSize = computed(() =>
-  props.mode === 'logcat' ? { width: 1020, height: 640 } : { width: 860, height: 570 },
+const title = computed(
+  () =>
+    ({
+      terminal: '终端',
+      logcat: 'Logcat',
+      inspector: '布局检查器',
+      profiler: '进程分析',
+    })[props.mode],
 )
+const initialSize = computed(() => {
+  if (props.mode === 'inspector') return { width: 1080, height: 680 }
+  if (props.mode === 'logcat') return { width: 1020, height: 640 }
+  if (props.mode === 'profiler') return { width: 920, height: 600 }
+  return { width: 860, height: 570 }
+})
 </script>
 
 <template>
@@ -35,7 +48,9 @@ const initialSize = computed(() =>
       :class="{ 'terminal-window-content': mode === 'terminal' }"
     >
       <TerminalPanel v-if="mode === 'terminal'" :serial="serial" />
-      <LogcatPanel v-else :serial="serial" />
+      <LogcatPanel v-else-if="mode === 'logcat'" :serial="serial" />
+      <LayoutInspectorPanel v-else-if="mode === 'inspector'" :serial="serial" />
+      <ProcessProfilerPanel v-else :serial="serial" />
     </div>
   </WindowFrame>
 </template>

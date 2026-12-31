@@ -6,6 +6,7 @@ import {
   type AgentControlState,
   type AgentEventFrame,
   type AgentEventListener,
+  type AgentNotificationEvent,
 } from '@/services/agent'
 
 export interface ClipboardHistoryEntry {
@@ -14,12 +15,33 @@ export interface ClipboardHistoryEntry {
   source: 'device' | 'pc'
 }
 
+const NOTIFICATIONS_MUTE_KEY = 'mugi.notifications-muted'
+
+function readMuted() {
+  try {
+    return localStorage.getItem(NOTIFICATIONS_MUTE_KEY) === 'on'
+  } catch {
+    return false
+  }
+}
+
 export function useDeviceAgent(serial: Ref<string>, connected: Ref<boolean>) {
   const agentState = shallowRef<AgentControlState | null>(null)
   const eventsConnected = ref(false)
   const clipboardText = ref('')
   const clipboardHistory = ref<ClipboardHistoryEntry[]>([])
+  const notifications = ref<AgentNotificationEvent[]>([])
+  const unreadNotifications = ref(0)
+  const notificationsMuted = ref(readMuted())
   const listeners = new Set<AgentEventListener>()
+
+  watch(notificationsMuted, (value) => {
+    try {
+      localStorage.setItem(NOTIFICATIONS_MUTE_KEY, value ? 'on' : 'off')
+    } catch {
+      /* optional preference */
+    }
+  })
 
   let stopEvents: (() => void) | undefined
 
@@ -34,6 +56,24 @@ export function useDeviceAgent(serial: Ref<string>, connected: Ref<boolean>) {
     clipboardHistory.value = next
   }
 
+  function pushNotification(item: AgentNotificationEvent) {
+    notifications.value = [item, ...notifications.value].slice(0, 50)
+    unreadNotifications.value++
+  }
+
+  function markNotificationsRead() {
+    unreadNotifications.value = 0
+  }
+
+  function clearNotifications() {
+    notifications.value = []
+    unreadNotifications.value = 0
+  }
+
+  function dismissNotification(id: string) {
+    notifications.value = notifications.value.filter((n) => n.id !== id)
+  }
+
   function handleEvent(frame: AgentEventFrame) {
     if (frame.event === 'state' && frame.data && typeof frame.data === 'object') {
       const candidate = frame.data as Partial<AgentControlState>
@@ -44,6 +84,19 @@ export function useDeviceAgent(serial: Ref<string>, connected: Ref<boolean>) {
       const text = (frame.data as { text?: unknown }).text
       if (typeof text === 'string') {
         pushClipboardHistory(text, 'device')
+      }
+    } else if (frame.event === 'notification' && frame.data && typeof frame.data === 'object') {
+      const raw = frame.data as Partial<AgentNotificationEvent>
+      if (typeof raw.title === 'string' || typeof raw.text === 'string') {
+        pushNotification({
+          id: raw.id || `n-${Date.now()}`,
+          packageName: raw.packageName || '',
+          appName: raw.appName || raw.packageName || '系统通知',
+          title: raw.title || raw.appName || '新通知',
+          text: raw.text || '',
+          isToast: !!raw.isToast,
+          ts: typeof raw.ts === 'number' ? raw.ts : Date.now(),
+        })
       }
     }
     for (const listener of listeners) {
@@ -85,6 +138,8 @@ export function useDeviceAgent(serial: Ref<string>, connected: Ref<boolean>) {
       agentState.value = null
       clipboardText.value = ''
       clipboardHistory.value = []
+      notifications.value = []
+      unreadNotifications.value = 0
       if (!target || !isConnected) return
       stopEvents = connectAgentEvents(target, handleEvent, (ready) => {
         eventsConnected.value = ready
@@ -104,6 +159,12 @@ export function useDeviceAgent(serial: Ref<string>, connected: Ref<boolean>) {
     eventsConnected,
     clipboardText,
     clipboardHistory,
+    notifications,
+    unreadNotifications,
+    notificationsMuted,
+    markNotificationsRead,
+    clearNotifications,
+    dismissNotification,
     onAgentEvent,
     refreshClipboard,
     pushClipboard,

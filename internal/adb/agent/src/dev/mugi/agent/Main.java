@@ -25,6 +25,9 @@ import java.util.Arrays;
  *   set-night-mode <auto|yes|no>
  *   clipboard-get
  *   clipboard-set <text>
+ *   ui-hierarchy
+ *   processes
+ *   displays
  */
 public final class Main {
     private Main() {}
@@ -159,6 +162,25 @@ public final class Main {
                     }
                     Context ctx = ContextBootstrap.foregroundContext();
                     writeJson(DeviceAgent.setClipboard(ctx, args[1]));
+                    break;
+                }
+                case "ui-hierarchy": {
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    try {
+                        writeJson(UiAgent.dumpHierarchy(ctx));
+                    } finally {
+                        UiAgent.disconnect();
+                    }
+                    break;
+                }
+                case "processes": {
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    writeJson(ProcessProfiler.listProcesses(ctx));
+                    break;
+                }
+                case "displays": {
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    writeJson(UiAgent.listDisplays(ctx));
                     break;
                 }
                 default:
