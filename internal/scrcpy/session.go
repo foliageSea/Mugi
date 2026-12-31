@@ -21,7 +21,7 @@ import (
 	"mugi/internal/hostexec"
 )
 
-//go:embed scrcpy-server.bin
+//go:embed assets/scrcpy-server.bin
 var serverBinary []byte
 
 // ServerBinary returns the embedded scrcpy-server payload for browser-side

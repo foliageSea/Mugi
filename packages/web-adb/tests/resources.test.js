@@ -36,11 +36,11 @@ test('shared Go and SDK resources stay in sync in the monorepo', async (t) => {
   }
   assert.deepEqual(
     await read('assets/scrcpy-server.bin'),
-    await read('../../internal/scrcpy/scrcpy-server.bin'),
+    await read('../../internal/scrcpy/assets/scrcpy-server.bin'),
   )
   assert.deepEqual(
     await read('assets/SHA256SUMS.txt'),
-    await read('../../internal/scrcpy/SHA256SUMS.txt'),
+    await read('../../internal/scrcpy/assets/SHA256SUMS.txt'),
   )
   const logcat = (await read('../../internal/adb/logcat.go')).toString()
   for (const command of [LOGCAT_COMMAND, CLEAR_LOGCAT_COMMAND, LOGCAT_PROCESSES_COMMAND]) {
