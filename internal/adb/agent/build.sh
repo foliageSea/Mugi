@@ -15,13 +15,25 @@ if [[ ! -f "$android_jar" || ! -x "$d8" ]]; then
   exit 1
 fi
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/mugi-app-icons.XXXXXXXX")
-[[ -d "$work" && "$work" == */mugi-app-icons.* ]]
+work=$(mktemp -d "${TMPDIR:-/tmp}/mugi-agent.XXXXXXXX")
+[[ -d "$work" && "$work" == */mugi-agent.* ]]
 trap 'rm -rf -- "${work:?}"' EXIT
 mkdir -p "$work/classes" "$work/dex"
+
+java_files=()
+while IFS= read -r file; do
+  java_files+=("$file")
+done < <(find "$helper_dir/src" -name '*.java' | sort)
+
 javac --release 8 -Xlint:all -classpath "$android_jar" -d "$work/classes" \
-  "$helper_dir/src/dev/mugi/icons/Main.java"
+  "${java_files[@]}"
+
+class_files=()
+while IFS= read -r file; do
+  class_files+=("$file")
+done < <(find "$work/classes" -name '*.class' | sort)
+
 "$d8" --release --lib "$android_jar" --min-api 23 --output "$work/dex" \
-  "$work/classes/dev/mugi/icons/Main.class"
+  "${class_files[@]}"
 mkdir -p "$helper_dir/../assets"
-cp -- "$work/dex/classes.dex" "$helper_dir/../assets/app-icons.dex"
+cp -- "$work/dex/classes.dex" "$helper_dir/../assets/mugi-agent.dex"

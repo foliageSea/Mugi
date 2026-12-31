@@ -17,6 +17,13 @@ import {
   type ManagedApp,
   type Operation,
 } from '@/services/workbench'
+import {
+  fetchAgentApps,
+  fetchAgentAppDetails,
+  type AgentApp,
+  type AgentAppDetails,
+} from '@/services/agent'
+import { formatBytes } from '@/services/files'
 import type { AndroidApp } from '@/types'
 import AppIcon from './AppIcon.vue'
 import WindowFrame from './WindowFrame.vue'
@@ -39,16 +46,23 @@ let detailRequest: AbortController | undefined
 const confirmOpen = ref(false),
   pending = ref<{ operation: Operation; pkg: string; title: string; description: string }>()
 const fallbackApps = ref<AndroidApp[]>([])
+const agentAppsMap = ref<Map<string, AgentApp>>(new Map())
+const agentDetail = ref<AgentAppDetails | null>(null)
 const apps = computed(() => {
   const metadata = new Map(
     (props.apps.length ? props.apps : fallbackApps.value).map((app) => [app.package, app]),
   )
   return packages.value
-    .map((app) => ({
-      ...app,
-      name: metadata.get(app.package)?.name || app.package,
-      iconUrl: metadata.get(app.package)?.iconUrl,
-    }))
+    .map((app) => {
+      const rich = agentAppsMap.value.get(app.package)
+      return {
+        ...app,
+        name: rich?.name || metadata.get(app.package)?.name || app.package,
+        iconUrl: metadata.get(app.package)?.iconUrl || rich?.iconUrl,
+        apkSize: rich?.apkSize,
+        versionName: rich?.versionName,
+      }
+    })
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans'))
 })
 const current = computed(() => apps.value.find((a) => a.package === selected.value))
@@ -70,9 +84,19 @@ async function refresh() {
   loading.value = true
   error.value = ''
   try {
-    const all = parsePackages(await operate(props.serial, 'packages', '', controller.signal))
+    const [all, rich] = await Promise.all([
+      operate(props.serial, 'packages', '', controller.signal).then(parsePackages),
+      fetchAgentApps(props.serial, controller.signal).catch(() => []),
+    ])
     if (controller.signal.aborted) return
     packages.value = all
+    const richMap = new Map<string, AgentApp>()
+    for (const item of rich) {
+      if (item && typeof item.package === 'string' && typeof item.versionCode === 'number') {
+        richMap.set(item.package, item)
+      }
+    }
+    agentAppsMap.value = richMap
     if (!all.some((a) => a.package === selected.value)) selected.value = ''
   } catch (cause) {
     if (!controller.signal.aborted) error.value = errorText(cause)
@@ -84,6 +108,7 @@ watch(selected, async (pkg) => {
   detailRequest?.abort()
   raw.value = ''
   paths.value = []
+  agentDetail.value = null
   detailLoading.value = false
   if (!pkg) return
   const task = new AbortController()
@@ -91,13 +116,17 @@ watch(selected, async (pkg) => {
   detailLoading.value = true
   error.value = ''
   try {
-    const [info, apkPaths] = await Promise.all([
+    const [info, apkPaths, richDetail] = await Promise.all([
       operate(props.serial, 'package-info', pkg, task.signal),
       operate(props.serial, 'package-paths', pkg, task.signal),
+      fetchAgentAppDetails(props.serial, pkg, task.signal).catch(() => null),
     ])
     if (task.signal.aborted) return
     raw.value = info
     paths.value = parseAPKPaths(apkPaths)
+    if (richDetail && richDetail.package === pkg && Array.isArray(richDetail.permissions)) {
+      agentDetail.value = richDetail
+    }
   } catch (cause) {
     if (!task.signal.aborted) error.value = errorText(cause)
   } finally {
@@ -308,16 +337,118 @@ onBeforeUnmount(() => {
           </div>
           <dl class="workbench-details">
             <dt>版本</dt>
-            <dd>{{ details.version }} ({{ details.code }})</dd>
+            <dd>
+              {{ agentDetail?.versionName || details.version }} ({{
+                agentDetail?.versionCode ?? details.code
+              }})
+            </dd>
             <dt>首次安装</dt>
-            <dd>{{ details.installed }}</dd>
+            <dd>
+              {{
+                agentDetail?.firstInstallTime
+                  ? new Date(agentDetail.firstInstallTime).toLocaleString()
+                  : details.installed
+              }}
+            </dd>
             <dt>最近更新</dt>
-            <dd>{{ details.updated }}</dd>
+            <dd>
+              {{
+                agentDetail?.lastUpdateTime
+                  ? new Date(agentDetail.lastUpdateTime).toLocaleString()
+                  : details.updated
+              }}
+            </dd>
             <dt>最低 / 目标 SDK</dt>
-            <dd>{{ details.minSdk }} / {{ details.targetSdk }}</dd>
+            <dd>
+              {{ agentDetail?.minSdk ?? details.minSdk }} /
+              {{ agentDetail?.targetSdk ?? details.targetSdk }}
+            </dd>
+            <template v-if="agentDetail?.apkSize">
+              <dt>安装包大小</dt>
+              <dd>{{ formatBytes(agentDetail.apkSize) }}</dd>
+            </template>
+            <template v-if="agentDetail?.installer">
+              <dt>安装来源</dt>
+              <dd>{{ agentDetail.installer }}</dd>
+            </template>
             <dt>安装路径</dt>
             <dd>{{ details.path }}</dd>
           </dl>
+          <section v-if="agentDetail?.permissions.length" class="flex flex-col gap-1.5">
+            <details>
+              <summary class="text-sm font-medium cursor-pointer">
+                权限（已授予 {{ agentDetail.permissions.filter((p) => p.granted).length }} /
+                {{ agentDetail.permissions.length }}）
+              </summary>
+              <ul class="mt-2 flex max-h-40 flex-col gap-1 overflow-auto text-xs">
+                <li
+                  v-for="perm in agentDetail.permissions"
+                  :key="perm.name"
+                  class="flex items-center justify-between gap-2 rounded px-1.5 py-0.5 hover:bg-muted/50"
+                >
+                  <span class="truncate font-mono">{{ perm.name }}</span>
+                  <span
+                    class="shrink-0 rounded px-1.5 py-0.5"
+                    :class="
+                      perm.granted
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-muted text-muted-foreground'
+                    "
+                  >
+                    {{ perm.granted ? '已授予' : '未授予' }}
+                  </span>
+                </li>
+              </ul>
+            </details>
+          </section>
+          <section
+            v-if="
+              agentDetail &&
+              (agentDetail.activities.length ||
+                agentDetail.services.length ||
+                agentDetail.receivers.length ||
+                agentDetail.providers.length)
+            "
+            class="flex flex-col gap-1.5"
+          >
+            <details>
+              <summary class="text-sm font-medium cursor-pointer">
+                应用组件（Activity {{ agentDetail.activities.length }} · Service
+                {{ agentDetail.services.length }} · Receiver {{ agentDetail.receivers.length }} ·
+                Provider {{ agentDetail.providers.length }}）
+              </summary>
+              <div class="mt-2 flex max-h-44 flex-col gap-2 overflow-auto text-xs font-mono">
+                <div
+                  v-for="act in agentDetail.activities.filter((c) => c.exported)"
+                  :key="act.name"
+                  class="truncate"
+                >
+                  [Activity·导出] {{ act.name }}
+                </div>
+                <div
+                  v-for="srv in agentDetail.services.filter((c) => c.exported)"
+                  :key="srv.name"
+                  class="truncate"
+                >
+                  [Service·导出] {{ srv.name }}
+                </div>
+                <div
+                  v-for="rcv in agentDetail.receivers.filter((c) => c.exported)"
+                  :key="rcv.name"
+                  class="truncate"
+                >
+                  [Receiver·导出] {{ rcv.name }}
+                </div>
+                <div
+                  v-for="prv in agentDetail.providers.filter((c) => c.exported)"
+                  :key="prv.name"
+                  class="truncate"
+                >
+                  [Provider·导出] {{ prv.name }}
+                </div>
+              </div>
+            </details>
+          </section>
           <section v-if="paths.length" class="flex flex-col gap-2">
             <h4>导出安装包</h4>
             <p v-if="paths.length > 1" class="text-sm text-muted-foreground">

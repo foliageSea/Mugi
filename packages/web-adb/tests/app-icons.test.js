@@ -42,7 +42,7 @@ function connectionWithIconOutput(output) {
     async sync() {
       return {
         async write({ filename, file }) {
-          assert.match(filename, /app-icons-[a-f0-9]{64}\.dex\./)
+          assert.match(filename, /mugi-agent-[a-f0-9]{64}\.dex\./)
           for await (const chunk of file) assert.deepEqual(chunk, dex)
           uploads++
         },

@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -174,6 +175,9 @@ func (s *Server) Router(webFS http.FileSystem) *gin.Engine {
 		local.POST("/adb/release", s.releaseAdb)
 		local.GET("/devices/:serial/apps", s.listApps)
 		local.GET("/devices/:serial/apps/:package/icon", s.appIcon)
+		local.GET("/devices/:serial/agent/apps", s.agentApps)
+		local.POST("/devices/:serial/agent/apps/icons", s.agentAppIconsBatch)
+		local.GET("/devices/:serial/agent/apps/:package/details", s.agentAppDetails)
 		local.GET("/devices/:serial/unlock-status", s.unlockStatus)
 		local.GET("/devices/:serial/metrics", s.deviceMetrics)
 		local.GET("/devices/:serial/logcat/processes", s.logcatProcesses)
@@ -185,6 +189,9 @@ func (s *Server) Router(webFS http.FileSystem) *gin.Engine {
 		local.POST("/devices/:serial/push", s.pushFile)
 		local.POST("/devices/:serial/install", s.installAPK)
 		local.GET("/devices/:serial/files", s.listFiles)
+		local.GET("/devices/:serial/files/search", s.searchFiles)
+		local.GET("/devices/:serial/files/thumbnail", s.fileThumbnail)
+		local.POST("/devices/:serial/files/media-scan", s.mediaScanFile)
 		local.POST("/devices/:serial/files/transfer", s.transferFiles)
 		local.PATCH("/devices/:serial/files", s.renameFile)
 		local.DELETE("/devices/:serial/files", s.deleteFile)
@@ -446,6 +453,13 @@ func (s *Server) pushFile(c *gin.Context) {
 	if err := s.backend.Push(serial, remotePath, f); err != nil {
 		fail(c, http.StatusBadGateway, err)
 		return
+	}
+	if ab, ok := s.backend.(agentBackend); ok {
+		go func(dev, target string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			_, _ = ab.AgentMediaScan(ctx, dev, target)
+		}(serial, remotePath)
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "path": remotePath})
 }

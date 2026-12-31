@@ -18,7 +18,7 @@ export function loadAppIconHelper(source: AppIconSource) {
         if (bytes.length < 112 || String.fromCharCode(...bytes.subarray(0, 4)) !== 'dex\n')
           throw new Error('应用图标提取器无效')
         const digest = await sha256Hex(bytes)
-        return { bytes, path: APP_ICON_DIRECTORY + '/app-icons-' + digest + '.dex' }
+        return { bytes, path: APP_ICON_DIRECTORY + '/mugi-agent-' + digest + '.dex' }
       })
       .catch((error) => {
         helpers.delete(source)

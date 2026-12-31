@@ -305,6 +305,25 @@ func (b *AdbBackend) Disconnect(serial string) error {
 func (b *AdbBackend) Release() error { return b.Adb.KillServer() }
 
 func (b *AdbBackend) Apps(serial string) ([]adb.App, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if agentApps, err := b.Adb.AgentApps(ctx, serial); err == nil && len(agentApps) > 0 {
+		keys := b.Adb.AppIconKeys(serial)
+		apps := make([]adb.App, 0, len(agentApps))
+		for _, item := range agentApps {
+			app := adb.App{
+				Name:       item.Name,
+				Package:    item.Package,
+				System:     item.System,
+				Launchable: item.Launchable,
+			}
+			if key := keys[item.Package]; key != "" {
+				app.IconURL = "/api/devices/" + url.PathEscape(serial) + "/apps/" + url.PathEscape(item.Package) + "/icon?v=" + key
+			}
+			apps = append(apps, app)
+		}
+		return apps, nil
+	}
 	if err := b.ensureServer(serial); err != nil {
 		log.Printf("ensureServer(%s): %v (app list may fall back to pm)", serial, err)
 	}
@@ -353,6 +372,11 @@ func (b *AdbBackend) Install(serial string, apk io.Reader) (string, error) {
 }
 
 func (b *AdbBackend) ListFiles(serial, path string) ([]adb.FileInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if files, err := b.Adb.AgentListFiles(ctx, serial, path); err == nil {
+		return files, nil
+	}
 	return b.Adb.ListFiles(serial, path)
 }
 

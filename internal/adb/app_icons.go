@@ -18,12 +18,12 @@ import (
 	"mugi/internal/hostexec"
 )
 
-//go:embed assets/app-icons.dex
+//go:embed assets/mugi-agent.dex
 var appIconDex []byte
 
 var (
 	appIconDexID     = fmt.Sprintf("%x", sha256.Sum256(appIconDex))
-	appIconRemote    = "/data/local/tmp/mugi/app-icons-" + appIconDexID + ".dex"
+	appIconRemote    = "/data/local/tmp/mugi/mugi-agent-" + appIconDexID + ".dex"
 	appIconPackage   = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+|android)$`)
 	appIconKey       = regexp.MustCompile(`^[a-f0-9]{32}-[a-f0-9]{32}$`)
 	appIconUser      = regexp.MustCompile(`^[0-9]+$`)

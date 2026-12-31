@@ -61,6 +61,13 @@ import {
 import WindowFrame from './WindowFrame.vue'
 import InstallFailureDialog from './InstallFailureDialog.vue'
 import { api, errorText } from '@/services/api'
+import {
+  fetchWebUsbThumbnail,
+  fileThumbnailApiUrl,
+  scanRemoteMedia,
+  searchRemoteFiles,
+  type AgentFileSearchEntry,
+} from '@/services/agent'
 import { isWebUsbSerial } from '@/services/webusb-helpers'
 import { formatBytes, remoteFileKind, remotePathJoin, type InstallFailure } from '@/services/files'
 import type { RemoteFile } from '@/types'
@@ -129,6 +136,104 @@ const usb = computed(() => isWebUsbSerial(props.serial))
 const readingFile = ref(false)
 let mediaController: AbortController | undefined
 const mediaURLs = new Set<string>()
+let thumbController: AbortController | undefined
+const webUsbThumbs = ref<Record<string, string>>({})
+const deepSearchResults = ref<AgentFileSearchEntry[] | null>(null)
+const deepSearchTruncated = ref(false)
+const deepSearching = ref(false)
+let deepSearchController: AbortController | undefined
+
+function clearThumbs() {
+  thumbController?.abort()
+  thumbController = undefined
+  for (const url of Object.values(webUsbThumbs.value)) URL.revokeObjectURL(url)
+  webUsbThumbs.value = {}
+}
+
+function clearDeepSearch() {
+  deepSearchController?.abort()
+  deepSearchController = undefined
+  deepSearchResults.value = null
+  deepSearchTruncated.value = false
+  deepSearching.value = false
+}
+
+function supportsThumbnail(file: RemoteFile) {
+  if (file.isDir) return false
+  const kind = remoteFileKind(file.name, false)
+  return kind === 'image' || kind === 'video' || kind === 'apk'
+}
+
+function thumbnailUrlFor(file: RemoteFile) {
+  if (manager.view.value !== 'icons' || !supportsThumbnail(file)) return undefined
+  const fullPath = remotePathJoin(manager.currentPath.value, file.name)
+  if (usb.value) return webUsbThumbs.value[fullPath]
+  return fileThumbnailApiUrl(props.serial, fullPath, 160)
+}
+
+async function hydrateWebUsbThumbnails() {
+  clearThumbs()
+  if (!open.value || !usb.value || manager.view.value !== 'icons' || !props.serial) return
+  const targets = manager.visibleFiles.value
+    .filter((file) => supportsThumbnail(file))
+    .slice(0, 48)
+    .map((file) => remotePathJoin(manager.currentPath.value, file.name))
+  if (!targets.length) return
+  const controller = new AbortController()
+  thumbController = controller
+  const serial = props.serial
+  let index = 0
+  const worker = async () => {
+    while (!controller.signal.aborted && index < targets.length) {
+      const targetPath = targets[index++]!
+      try {
+        const blob = await fetchWebUsbThumbnail(serial, targetPath, 160, controller.signal)
+        if (controller.signal.aborted || !blob) continue
+        const url = URL.createObjectURL(blob)
+        webUsbThumbs.value = { ...webUsbThumbs.value, [targetPath]: url }
+      } catch {
+        // Leave fallback SVG icon on failure.
+      }
+    }
+  }
+  await Promise.all([worker(), worker()])
+}
+
+async function runDeepSearch() {
+  const query = manager.query.value.trim()
+  if (!query || !props.serial) return
+  deepSearchController?.abort()
+  const controller = new AbortController()
+  deepSearchController = controller
+  deepSearching.value = true
+  try {
+    const result = await searchRemoteFiles(
+      props.serial,
+      manager.currentPath.value,
+      query,
+      100,
+      controller.signal,
+    )
+    if (controller.signal.aborted) return
+    deepSearchResults.value = result.results
+    deepSearchTruncated.value = result.truncated
+  } catch (cause) {
+    if (!controller.signal.aborted) toast.error(`搜索子目录失败：${errorText(cause)}`)
+  } finally {
+    if (deepSearchController === controller) deepSearching.value = false
+  }
+}
+
+async function openSearchResult(entry: AgentFileSearchEntry) {
+  const targetDir = entry.isDir
+    ? entry.path
+    : entry.path.slice(0, entry.path.lastIndexOf('/')) || INTERNAL_STORAGE_ROOT
+  clearDeepSearch()
+  manager.query.value = ''
+  await manager.navigate(targetDir)
+  if (!entry.isDir) manager.selectOnly(entry.name)
+}
+
 function clearMedia() {
   mediaController?.abort()
   mediaController = undefined
@@ -170,6 +275,8 @@ watch(open, (visible) => {
     void manager.load()
   } else {
     clearMedia()
+    clearThumbs()
+    clearDeepSearch()
     contextMenu.value = null
     namingOpen.value = false
     deleteOpen.value = false
@@ -181,12 +288,16 @@ watch(open, (visible) => {
 onBeforeUnmount(() => {
   uploadGeneration++
   clearMedia()
+  clearThumbs()
+  clearDeepSearch()
   marquee = undefined
 })
 watch(
   () => props.serial,
   () => {
     clearMedia()
+    clearThumbs()
+    clearDeepSearch()
     contextMenu.value = null
     manager.reset()
     if (open.value && props.serial) void manager.load()
@@ -194,7 +305,17 @@ watch(
 )
 watch(manager.currentPath, () => {
   contextMenu.value = null
+  clearDeepSearch()
 })
+watch(manager.query, (value) => {
+  if (!value.trim()) clearDeepSearch()
+})
+watch(
+  [open, usb, () => manager.view.value, () => manager.files.value, () => manager.currentPath.value],
+  () => {
+    void hydrateWebUsbThumbnails()
+  },
+)
 watch(namingOpen, async (visible) => {
   if (!visible) return
   await nextTick()
@@ -286,7 +407,10 @@ async function upload(list: File[]) {
   if (installFailureOpen.value) return
   const target = props.serial
   const generation = uploadGeneration
-  const result = await manager.upload(list, (path) => emit('uploaded', target, path))
+  const result = await manager.upload(list, (path) => {
+    emit('uploaded', target, path)
+    void scanRemoteMedia(target, path).catch(() => {})
+  })
   if (generation !== uploadGeneration || !open.value) return
   if (picker.value) picker.value.value = ''
   if (result?.installFailures.length) {
@@ -808,9 +932,23 @@ function keyboard(event: KeyboardEvent) {
         <div class="file-control-actions">
           <label class="file-search">
             <Search />
-            <Input v-model="manager.query.value" variant="search" placeholder="搜索当前文件夹" />
+            <Input
+              v-model="manager.query.value"
+              variant="search"
+              placeholder="搜索当前文件夹"
+              @keydown.enter.prevent="manager.query.value.trim() && runDeepSearch()"
+            />
             <span class="sr-only">搜索当前文件夹</span>
           </label>
+          <Button
+            v-if="manager.query.value.trim()"
+            variant="outline"
+            size="sm"
+            :disabled="deepSearching"
+            @click="runDeepSearch"
+          >
+            {{ deepSearching ? '搜索中…' : '搜子目录' }}
+          </Button>
           <Select v-model="manager.sort.value">
             <SelectTrigger class="file-sort" aria-label="文件排序方式">
               <SelectValue placeholder="排序" />
@@ -877,7 +1015,41 @@ function keyboard(event: KeyboardEvent) {
           <span>松开即可传输，APK 文件将自动安装</span>
         </div>
 
-        <div v-if="manager.loading.value" class="file-loading" aria-label="正在读取文件">
+        <div v-if="deepSearchResults !== null" class="flex flex-col gap-2 p-4">
+          <div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>
+              子目录搜索结果：共 {{ deepSearchResults.length }} 项{{
+                deepSearchTruncated ? '（已截断）' : ''
+              }}
+            </span>
+            <Button variant="ghost" size="xs" @click="clearDeepSearch">返回当前目录</Button>
+          </div>
+          <Empty v-if="!deepSearchResults.length" class="min-h-48">
+            <EmptyHeader>
+              <EmptyTitle>子目录中没有匹配项</EmptyTitle>
+              <EmptyDescription>尝试更短的关键词或切换到上级目录。</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+          <div v-else class="flex flex-col gap-1">
+            <button
+              v-for="entry in deepSearchResults"
+              :key="entry.path"
+              class="flex items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted/70"
+              @click="openSearchResult(entry)"
+            >
+              <RemoteFileIcon :name="entry.name" :is-dir="entry.isDir" class="size-6 shrink-0" />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate font-medium">{{ entry.name }}</span>
+                <span class="block truncate text-xs text-muted-foreground">{{ entry.path }}</span>
+              </span>
+              <span class="shrink-0 text-xs text-muted-foreground">
+                {{ entry.isDir ? '文件夹' : formatBytes(entry.size) }}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div v-else-if="manager.loading.value" class="file-loading" aria-label="正在读取文件">
           <div v-for="index in 8" :key="index">
             <Skeleton class="size-16 rounded-xl" />
             <Skeleton class="h-3 w-20" />
@@ -934,7 +1106,11 @@ function keyboard(event: KeyboardEvent) {
               @keydown.f2.prevent="rename(file)"
               @dragstart="dragFile($event, file)"
             >
-              <RemoteFileIcon :name="file.name" :is-dir="file.isDir" />
+              <RemoteFileIcon
+                :name="file.name"
+                :is-dir="file.isDir"
+                :thumbnail-url="thumbnailUrlFor(file)"
+              />
               <span class="file-item-name">{{ file.name }}</span>
               <span class="file-item-date">
                 {{ file.mtime ? new Date(file.mtime * 1000).toLocaleDateString() : '—' }}

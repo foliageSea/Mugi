@@ -27,6 +27,18 @@ import {
   validAppIconPackage,
   type AppIconSource,
 } from './app-icons.js'
+import {
+  MAX_AGENT_JSON_BYTES,
+  MAX_AGENT_THUMBNAIL_BYTES,
+  agentCommand,
+  decodeBase64Bytes,
+  detectThumbnailMime,
+  filterBatchIconPackages,
+  type AgentApp,
+  type AgentAppDetails,
+  type AgentFileSearchResult,
+  type AgentMediaScanResult,
+} from './agent.js'
 import { fetchServerBinary, fetchServerDigest, type ServerSource } from './server.js'
 import {
   abortable,
@@ -71,6 +83,23 @@ async function readText(stream: ReadableStream<Uint8Array>, limit = 8 << 20) {
     text += decoder.decode(chunk, { stream: true })
   }
   return text + decoder.decode()
+}
+
+async function readBytes(stream: ReadableStream<Uint8Array>, limit: number) {
+  const parts: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of stream) {
+    size += chunk.byteLength
+    if (size > limit) throw new Error('设备输出超过大小限制')
+    parts.push(Uint8Array.from(chunk))
+  }
+  const merged = new Uint8Array(size)
+  let offset = 0
+  for (const part of parts) {
+    merged.set(part, offset)
+    offset += part.byteLength
+  }
+  return merged
 }
 
 async function readIconBytes(stream: ReadableStream<Uint8Array>, limit: number) {
@@ -393,7 +422,146 @@ export class WebUsbConnection {
     return validateAppIcon(icon)
   }
 
+  protected async runAgentText(
+    subcommand: string,
+    args: string[] = [],
+    signal?: AbortSignal,
+    timeout = 20000,
+    limit = MAX_AGENT_JSON_BYTES,
+  ) {
+    const source = this.options.appIconSource
+    if (!source) throw new Error('未配置设备 Agent DEX')
+    const scope = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal
+    scope.throwIfAborted()
+    const path = await abortable(this.ensureAppIconHelper(source), scope)
+    return runShellOutput(
+      this.adb,
+      agentCommand(path, subcommand, args),
+      scope,
+      timeout,
+      (stream) => readText(stream, limit),
+      64 << 10,
+    )
+  }
+
+  protected async runAgentBytes(
+    subcommand: string,
+    args: string[] = [],
+    signal?: AbortSignal,
+    timeout = 15000,
+    limit = MAX_AGENT_THUMBNAIL_BYTES,
+  ) {
+    const source = this.options.appIconSource
+    if (!source) throw new Error('未配置设备 Agent DEX')
+    const scope = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal
+    scope.throwIfAborted()
+    const path = await abortable(this.ensureAppIconHelper(source), scope)
+    return runShellOutput(
+      this.adb,
+      agentCommand(path, subcommand, args),
+      scope,
+      timeout,
+      (stream) => readBytes(stream, limit),
+      64 << 10,
+    )
+  }
+
+  async agentApps(signal?: AbortSignal): Promise<AgentApp[]> {
+    const raw = await this.runAgentText('apps-list', [], signal, 30000)
+    const parsed = JSON.parse(raw) as { apps?: AgentApp[] }
+    return Array.isArray(parsed.apps) ? parsed.apps : []
+  }
+
+  async appIconsBatch(pkgs: string[], signal?: AbortSignal): Promise<Map<string, Blob>> {
+    const clean = filterBatchIconPackages(pkgs)
+    const result = new Map<string, Blob>()
+    if (!clean.length || !this.options.appIconSource) return result
+    const raw = await this.runAgentText('app-icons-batch', clean, signal, 30000)
+    const parsed = JSON.parse(raw) as { icons?: Record<string, string> }
+    const allowed = new Set(clean)
+    for (const [pkg, encoded] of Object.entries(parsed.icons ?? {})) {
+      if (!allowed.has(pkg) || typeof encoded !== 'string') continue
+      try {
+        const bytes = decodeBase64Bytes(encoded)
+        if (!bytes.length || bytes.length > MAX_APP_ICON_BYTES) continue
+        const blob = await validateAppIcon(new Blob([bytes.slice()], { type: 'image/png' }))
+        result.set(pkg, blob)
+      } catch {
+        // Ignore individual broken icons.
+      }
+    }
+    return result
+  }
+
+  async agentAppDetails(pkg: string, signal?: AbortSignal): Promise<AgentAppDetails> {
+    if (!validAppIconPackage(pkg)) throw new Error('应用包名无效')
+    const raw = await this.runAgentText('app-details', [pkg], signal, 20000)
+    return JSON.parse(raw) as AgentAppDetails
+  }
+
+  async searchFiles(
+    path: string,
+    query: string,
+    limit = 100,
+    signal?: AbortSignal,
+  ): Promise<AgentFileSearchResult> {
+    const normalized = storagePath(path, true)
+    const needle = query.trim()
+    if (!needle) throw new Error('请输入搜索关键词')
+    const raw = await this.runAgentText(
+      'files-search',
+      [normalized, needle, String(Math.max(1, Math.min(limit, 200)))],
+      signal,
+      30000,
+    )
+    const parsed = JSON.parse(raw) as AgentFileSearchResult
+    return {
+      path: parsed.path || normalized,
+      query: parsed.query || needle,
+      truncated: !!parsed.truncated,
+      results: Array.isArray(parsed.results) ? parsed.results : [],
+    }
+  }
+
+  async fileThumbnail(path: string, size = 160, signal?: AbortSignal): Promise<Blob | undefined> {
+    if (!this.options.appIconSource) return undefined
+    const normalized = storagePath(path)
+    const clamped = Math.max(32, Math.min(Math.round(size) || 160, 320))
+    const bytes = await this.runAgentBytes(
+      'thumbnail',
+      [normalized, String(clamped)],
+      signal,
+      15000,
+      MAX_AGENT_THUMBNAIL_BYTES,
+    )
+    const mime = detectThumbnailMime(bytes)
+    if (!mime) throw new Error('设备未返回有效的缩略图')
+    return new Blob([bytes.slice()], { type: mime })
+  }
+
+  async mediaScan(path: string, signal?: AbortSignal): Promise<AgentMediaScanResult> {
+    const normalized = storagePath(path)
+    const raw = await this.runAgentText('media-scan', [normalized], signal, 10000, 64 << 10)
+    return JSON.parse(raw) as AgentMediaScanResult
+  }
+
   async apps(signal?: AbortSignal): Promise<AndroidApp[]> {
+    if (this.options.appIconSource) {
+      try {
+        const rich = await this.agentApps(signal)
+        if (rich.length) {
+          return rich.map((item) => ({
+            name: item.name,
+            package: item.package,
+            system: item.system,
+            launchable: item.launchable,
+          }))
+        }
+      } catch {
+        signal?.throwIfAborted()
+        /* Fall back to scrcpy/pm listing when agent is unavailable. */
+      }
+    }
     const output = await runShell(
       this.adb,
       'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER',
@@ -485,6 +653,9 @@ export class WebUsbConnection {
       await reader.cancel().catch(() => {})
       reader.releaseLock()
       await sync.dispose()
+    }
+    if (this.options.appIconSource) {
+      void this.mediaScan(path).catch(() => {})
     }
     return { path }
   }

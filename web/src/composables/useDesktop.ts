@@ -135,33 +135,67 @@ export function useDesktop() {
     try {
       const metadata = await connection.appIconVersions(signal).catch(() => undefined)
       if (!current()) return
-      let next = 0
-      const worker = async () => {
-        while (current() && next < candidates.length) {
-          const app = candidates[next++]!
-          const revision = metadata?.versions.get(app.package)
-          const device = metadata?.device
-          try {
-            const cached =
-              device && revision
-                ? await readCachedAppIcon(device, app.package, revision)
-                : undefined
-            if (!current()) return
-            const icon = cached ?? (await connection.appIcon(app.package, signal))
-            if (!current() || !icon) continue
-            const url = URL.createObjectURL(icon)
-            ownedIconUrls.add(url)
-            allApps.value = allApps.value.map((item) =>
-              item === app ? { ...item, iconUrl: url } : item,
-            )
-            if (!cached && device && revision)
-              await writeCachedAppIcon(device, app.package, revision, icon)
-          } catch {
-            // Rendering, USB, and storage failures leave the existing placeholder intact.
+      const uncached: typeof candidates = []
+      const applyIcon = (app: AndroidApp, icon: Blob) => {
+        const url = URL.createObjectURL(icon)
+        ownedIconUrls.add(url)
+        allApps.value = allApps.value.map((item) =>
+          item === app ? { ...item, iconUrl: url } : item,
+        )
+      }
+      for (const app of candidates) {
+        if (!current()) return
+        const revision = metadata?.versions.get(app.package)
+        const device = metadata?.device
+        const cached =
+          device && revision ? await readCachedAppIcon(device, app.package, revision) : undefined
+        if (!current()) return
+        if (cached) applyIcon(app, cached)
+        else uncached.push(app)
+      }
+      const BATCH_SIZE = 24
+      for (let offset = 0; offset < uncached.length && current(); offset += BATCH_SIZE) {
+        const batch = uncached.slice(offset, offset + BATCH_SIZE)
+        let batchIcons: Map<string, Blob> | undefined
+        try {
+          batchIcons = await connection.appIconsBatch(
+            batch.map((app) => app.package),
+            signal,
+          )
+        } catch {
+          batchIcons = undefined
+        }
+        if (!current()) return
+        if (batchIcons && batchIcons.size > 0) {
+          for (const app of batch) {
+            const icon = batchIcons.get(app.package)
+            if (!icon) continue
+            applyIcon(app, icon)
+            const revision = metadata?.versions.get(app.package)
+            const device = metadata?.device
+            if (device && revision) await writeCachedAppIcon(device, app.package, revision, icon)
+          }
+          continue
+        }
+        // Fallback to per-package icon extraction if batch command is unsupported.
+        let next = 0
+        const worker = async () => {
+          while (current() && next < batch.length) {
+            const app = batch[next++]!
+            const revision = metadata?.versions.get(app.package)
+            const device = metadata?.device
+            try {
+              const icon = await connection.appIcon(app.package, signal)
+              if (!current() || !icon) continue
+              applyIcon(app, icon)
+              if (device && revision) await writeCachedAppIcon(device, app.package, revision, icon)
+            } catch {
+              // Rendering, USB, and storage failures leave the existing placeholder intact.
+            }
           }
         }
+        await Promise.all([worker(), worker()])
       }
-      await Promise.all([worker(), worker()])
     } finally {
       if (iconRequest === request) iconRequest = undefined
     }

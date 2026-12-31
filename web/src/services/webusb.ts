@@ -1,5 +1,5 @@
 import { WebUsbConnection, createCredentialStore, isWebUsbSerial } from '@mugi/web-adb'
-import appIconDexUrl from '../../../internal/adb/assets/app-icons.dex?url'
+import agentDexUrl from '../../../internal/adb/assets/mugi-agent.dex?url'
 
 export { WebUsbConnection } from '@mugi/web-adb'
 
@@ -8,14 +8,14 @@ const credentialStore = createCredentialStore({
   name: 'mugi-webusb',
 })
 
-async function loadAppIconDex() {
-  const response = await fetch(appIconDexUrl)
-  if (!response.ok) throw new Error('无法读取应用图标提取器')
+async function loadAgentDex() {
+  const response = await fetch(agentDexUrl)
+  if (!response.ok) throw new Error('无法读取设备 Agent DEX')
   return new Uint8Array(await response.arrayBuffer())
 }
 
 export const connectWebUsb = (signal?: AbortSignal, progress?: (message: string) => void) =>
-  WebUsbConnection.request(signal, progress, { credentialStore, appIconSource: loadAppIconDex })
+  WebUsbConnection.request(signal, progress, { credentialStore, appIconSource: loadAgentDex })
 
 let activeConnection: WebUsbConnection | undefined
 export function setActiveWebUsbConnection(connection: WebUsbConnection | undefined) {

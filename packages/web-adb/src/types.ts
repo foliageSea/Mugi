@@ -11,6 +11,7 @@ export interface RemoteFile {
   size: number
   isDir: boolean
   mtime: number
+  mime?: string
 }
 
 export interface SessionOptions {

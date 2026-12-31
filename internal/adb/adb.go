@@ -44,6 +44,7 @@ type FileInfo struct {
 	Size  int64  `json:"size"`
 	IsDir bool   `json:"isDir"`
 	Mtime int64  `json:"mtime"`
+	Mime  string `json:"mime,omitempty"`
 }
 
 // Client locates and shells out to the adb binary.

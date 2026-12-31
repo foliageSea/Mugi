@@ -8,7 +8,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY tsconfig.json ./
 COPY web ./web
 COPY packages ./packages
-COPY internal/adb/assets/app-icons.dex ./internal/adb/assets/app-icons.dex
+COPY internal/adb/assets/mugi-agent.dex ./internal/adb/assets/mugi-agent.dex
 RUN npm run build
 
 FROM golang:1.26-bookworm AS backend

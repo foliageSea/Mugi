@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import archiveIcon from '@/assets/files/archive.svg'
 import fileIcon from '@/assets/files/file.svg'
 import audioIcon from '@/assets/files/audio.svg'
@@ -10,7 +10,7 @@ import apkIcon from '@/assets/files/apk.svg'
 import folderIcon from '@/assets/remote-folder.svg'
 import { remoteFileKind, type RemoteFileKind } from '@/services/files'
 
-const props = defineProps<{ name: string; isDir: boolean }>()
+const props = defineProps<{ name: string; isDir: boolean; thumbnailUrl?: string }>()
 const kind = computed(() => remoteFileKind(props.name, props.isDir))
 const icons: Record<RemoteFileKind, string> = {
   folder: folderIcon,
@@ -22,10 +22,33 @@ const icons: Record<RemoteFileKind, string> = {
   document: documentIcon,
   file: fileIcon,
 }
+const thumbFailed = ref(false)
+watch(
+  () => props.thumbnailUrl,
+  () => {
+    thumbFailed.value = false
+  },
+)
+const activeSrc = computed(() =>
+  props.thumbnailUrl && !thumbFailed.value ? props.thumbnailUrl : icons[kind.value],
+)
+const isThumb = computed(() => !!props.thumbnailUrl && !thumbFailed.value)
 </script>
 
 <template>
-  <span class="file-kind-icon" :data-kind="kind" aria-hidden="true">
-    <img :src="icons[kind]" alt="" draggable="false" />
+  <span
+    class="file-kind-icon"
+    :data-kind="kind"
+    :data-thumbnail="isThumb || undefined"
+    aria-hidden="true"
+  >
+    <img
+      :src="activeSrc"
+      alt=""
+      draggable="false"
+      loading="lazy"
+      :class="isThumb ? 'h-full w-full rounded-lg object-cover' : undefined"
+      @error="isThumb && (thumbFailed = true)"
+    />
   </span>
 </template>
