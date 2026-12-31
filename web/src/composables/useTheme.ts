@@ -20,7 +20,7 @@ function applyTheme(value: Theme) {
   root.classList.toggle('light', value === 'light')
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', value === 'light' ? '#e9f0fa' : '#202022')
+    ?.setAttribute('content', value === 'light' ? '#e6ecf4' : '#171e2b')
 }
 
 applyTheme(theme.value)

@@ -25,7 +25,7 @@
   --input: #ffffff2e;
   --ring: #83b8ff;
   --radius: 0.75rem;
-  --desktop: #111b30;
+  --desktop: #171e2b;
   --header: #0008;
   --native-header: #18181b66;
   --floating-glass: rgb(12 16 28 / 32%);
@@ -52,9 +52,12 @@
   --window-border-active: rgb(255 255 255 / 24%);
   --window-shadow: 0 0 0 1px var(--window-border), 0 6px 18px rgb(0 0 0 / 28%);
   --window-shadow-active: 0 0 0 1px var(--window-border-active), 0 14px 32px rgb(0 0 0 / 42%);
-  --wallpaper-blue: #254f86;
-  --wallpaper-violet: #514774;
-  --wallpaper-teal: #1d4c62;
+  --wallpaper-glow: #1f2a3d;
+  --wallpaper-base: #18202e;
+  --wallpaper-edge: #141a26;
+  --wallpaper-grid-strong: rgb(156 184 224 / 24%);
+  --wallpaper-grid: rgb(146 174 214 / 17%);
+  --wallpaper-grid-fade: rgb(134 162 204 / 12%);
 }
 /* Light mode keeps surfaces slightly below white: full #fff windows glare at this size. */
 :root.light {
@@ -78,7 +81,7 @@
   --border: #202a3a25;
   --input: #202a3a48;
   --ring: #2764bb;
-  --desktop: #e4ebf5;
+  --desktop: #e6ecf4;
   --header: #f5f7fbeb;
   --native-header: var(--header);
   --floating-glass: #f2f4f9ed;
@@ -100,9 +103,12 @@
   --window-border-active: rgb(32 42 58 / 20%);
   --window-shadow: 0 0 0 1px var(--window-border), 0 8px 22px var(--glass-shadow);
   --window-shadow-active: 0 0 0 1px var(--window-border-active), 0 16px 36px var(--glass-shadow);
-  --wallpaper-blue: #a6c7ef;
-  --wallpaper-violet: #d0c4ee;
-  --wallpaper-teal: #b1dbde;
+  --wallpaper-glow: #f2f6fc;
+  --wallpaper-base: #e6ecf5;
+  --wallpaper-edge: #dce4f0;
+  --wallpaper-grid-strong: rgb(42 62 92 / 22%);
+  --wallpaper-grid: rgb(42 62 92 / 15%);
+  --wallpaper-grid-fade: rgb(42 62 92 / 8%);
 }
 @theme inline {
   --color-background: var(--background);
@@ -186,25 +192,54 @@
   overflow: clip;
   background: var(--desktop);
 }
-.desktop-wallpaper {
+.desktop-wallpaper,
+.wallpaper-preview-image {
   position: absolute;
   inset: -1%;
-  z-index: 0;
   background:
-    radial-gradient(ellipse at 82% 0%, var(--wallpaper-violet), transparent 58%),
-    radial-gradient(ellipse at 8% 60%, var(--wallpaper-blue), transparent 60%),
-    linear-gradient(145deg, var(--desktop) 30%, var(--wallpaper-teal));
+    radial-gradient(ellipse 75% 68% at 58% 36%, var(--wallpaper-glow) 0%, transparent 72%),
+    radial-gradient(
+      ellipse 110% 100% at 50% 50%,
+      var(--wallpaper-base) 42%,
+      var(--wallpaper-edge) 100%
+    );
+  background-color: var(--desktop);
   background-position: center;
   background-size: cover;
+}
+.desktop-wallpaper::after,
+.wallpaper-preview-image::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 74% 68% at 54% 44%,
+    var(--wallpaper-grid-strong) 0%,
+    var(--wallpaper-grid) 58%,
+    var(--wallpaper-grid-fade) 100%
+  );
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23000' d='M11 10h1v3h-1zM10 11h3v1h-3z'/%3E%3C/svg%3E")
+    center / 24px 24px repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23000' d='M11 10h1v3h-1zM10 11h3v1h-3z'/%3E%3C/svg%3E")
+    center / 24px 24px repeat;
+  pointer-events: none;
+}
+.desktop-wallpaper {
+  z-index: 0;
   transition: filter 120ms ease;
   will-change: filter;
   pointer-events: none;
 }
-.desktop-wallpaper.custom {
+.desktop-wallpaper.custom,
+.wallpaper-preview-image.custom {
   background-color: var(--desktop);
   background-position: center;
   background-repeat: no-repeat;
   background-size: cover;
+}
+.desktop-wallpaper.custom::after,
+.wallpaper-preview-image.custom::after {
+  display: none;
 }
 .desktop-header {
   position: relative;
@@ -416,31 +451,6 @@
   min-height: 0;
   overflow: visible;
   isolation: isolate;
-}
-.desktop-workspace::before,
-.desktop-workspace::after {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  width: 120%;
-  height: 95%;
-  border: 1px solid var(--glass-highlight);
-  border-radius: 50%;
-  background: linear-gradient(165deg, var(--glass-highlight), transparent 55%);
-  transform: rotate(-24deg);
-}
-.desktop-workspace::before {
-  top: 58%;
-  left: -35%;
-}
-.desktop-workspace::after {
-  top: 78%;
-  left: 18%;
-}
-.desktop-shell[data-custom-wallpaper='true'] .desktop-workspace::before,
-.desktop-shell[data-custom-wallpaper='true'] .desktop-workspace::after {
-  display: none;
 }
 .desktop-footer {
   pointer-events: none;
@@ -726,22 +736,6 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--desktop);
-}
-.wallpaper-preview-image {
-  position: absolute;
-  inset: -1%;
-  background:
-    radial-gradient(ellipse at 82% 0%, var(--wallpaper-violet), transparent 58%),
-    radial-gradient(ellipse at 8% 60%, var(--wallpaper-blue), transparent 60%),
-    linear-gradient(145deg, var(--desktop) 30%, var(--wallpaper-teal));
-  background-position: center;
-  background-size: cover;
-}
-.wallpaper-preview-image.custom {
-  background-color: var(--desktop);
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
 }
 .wallpaper-preview > span {
   position: absolute;
