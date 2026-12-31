@@ -246,6 +246,25 @@ watch(
   },
 )
 const brightnessDraft = ref(50)
+const volumeDraft = ref<number | null>(null)
+watch(
+  () => state.value?.volume?.level,
+  (level) => {
+    if (typeof level === 'number') volumeDraft.value = level
+    else volumeDraft.value = null
+  },
+  { immediate: true },
+)
+function updateMediaVolumeDraft(values: number[] | undefined) {
+  const value = values?.[0]
+  if (value !== undefined) volumeDraft.value = value
+}
+function commitMediaVolume(values: number[]) {
+  const value = values[0]
+  if (value === undefined) return
+  volumeDraft.value = value
+  void updateStreamVolume('music', value)
+}
 function sliderBrightness(data: DeviceControlState | null) {
   const display = data?.displayBrightness
   if (display) return brightnessPercent(display.level, display.min, display.max)
@@ -266,7 +285,8 @@ const volumeFeedback = ref('')
 const volumeText = computed(() => {
   if (reading.value) return '读取中…'
   const volume = state.value?.volume
-  return volume ? volume.level + ' / ' + volume.max : '音量未知'
+  const displayLevel = volumeDraft.value ?? volume?.level
+  return volume && displayLevel != null ? displayLevel + ' / ' + volume.max : '音量未知'
 })
 const volumeFill = computed(() => {
   const volume = state.value?.volume
@@ -868,21 +888,21 @@ async function focusTitle(event: Event) {
                 >
                   <Minus aria-hidden="true" />
                 </button>
-                <span class="control-center-volume-meter relative" aria-hidden="true">
+                <Slider
+                  v-if="activeAgentState && state?.volume"
+                  :model-value="[volumeDraft ?? state.volume.level]"
+                  :min="state.volume.min"
+                  :max="state.volume.max"
+                  :step="1"
+                  :disabled="agentBusy || !!busy"
+                  class="control-center-slider"
+                  aria-label="媒体音量"
+                  :aria-valuetext="volumeText"
+                  @update:model-value="updateMediaVolumeDraft"
+                  @value-commit="commitMediaVolume"
+                />
+                <span v-else class="control-center-volume-meter" aria-hidden="true">
                   <span :style="{ width: volumeFill * 100 + '%' }" />
-                  <input
-                    v-if="activeAgentState && state?.volume"
-                    type="range"
-                    class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                    :min="state.volume.min"
-                    :max="state.volume.max"
-                    :value="state.volume.level"
-                    :disabled="agentBusy || !!busy"
-                    aria-label="拖动媒体音量"
-                    @change="
-                      updateStreamVolume('music', Number(($event.target as HTMLInputElement).value))
-                    "
-                  />
                 </span>
                 <button
                   type="button"
@@ -957,32 +977,30 @@ async function focusTitle(event: Event) {
                     蓝牙: {{ bt.name }}{{ bt.battery != null ? ` (${bt.battery}%)` : '' }}
                   </span>
                 </div>
-                <div class="flex flex-col gap-1.5">
+                <div class="flex flex-col gap-2">
                   <div
                     v-for="ch in agentVolumeChannels"
                     :key="ch.key"
-                    class="flex items-center gap-2"
+                    class="flex items-center gap-2.5"
                   >
                     <span class="w-9 shrink-0 text-muted-foreground">{{ ch.label }}</span>
-                    <input
+                    <Slider
                       v-if="activeAgentState.volumes?.[ch.key]"
-                      type="range"
-                      class="h-1.5 flex-1 accent-primary"
+                      :model-value="[activeAgentState.volumes[ch.key]!.level]"
                       :min="activeAgentState.volumes[ch.key]!.min"
                       :max="activeAgentState.volumes[ch.key]!.max"
-                      :value="activeAgentState.volumes[ch.key]!.level"
+                      :step="1"
                       :disabled="agentBusy"
+                      class="control-center-slider flex-1"
                       :aria-label="`${ch.label}音量`"
-                      @change="
-                        updateStreamVolume(
-                          ch.key,
-                          Number(($event.target as HTMLInputElement).value),
-                        )
+                      @value-commit="
+                        (vals: number[]) =>
+                          vals[0] !== undefined && updateStreamVolume(ch.key, vals[0])
                       "
                     />
                     <span
                       v-if="activeAgentState.volumes?.[ch.key]"
-                      class="w-10 text-right tabular-nums"
+                      class="w-11 text-right tabular-nums"
                     >
                       {{ activeAgentState.volumes[ch.key]!.level }}/{{
                         activeAgentState.volumes[ch.key]!.max

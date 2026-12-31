@@ -30,11 +30,16 @@ import android.view.KeyEvent;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Structured device state, fast hardware control actions, and independent clipboard access. */
 public final class DeviceAgent {
@@ -314,6 +319,31 @@ public final class DeviceAgent {
         }
     }
 
+    private static String runLocalCommandOutput(int timeoutSeconds, int maxBytes, String... command) {
+        Process proc = null;
+        try {
+            proc = new ProcessBuilder(command).redirectErrorStream(false).start();
+            InputStream in = proc.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int n;
+            while (total < maxBytes && (n = in.read(buf, 0, Math.min(buf.length, maxBytes - total))) != -1) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+            if (!proc.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                proc.destroyForcibly();
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            if (proc != null) {
+                proc.destroyForcibly();
+            }
+            return "";
+        }
+    }
+
     private static boolean parseEnableChoice(String value) {
         if ("enable".equals(value)) return true;
         if ("disable".equals(value)) return false;
@@ -504,74 +534,191 @@ public final class DeviceAgent {
         return km == null || !km.isKeyguardLocked();
     }
 
+    private static final Pattern WIFI_STATE_PATTERN =
+            Pattern.compile("(?i)^\\s*wi-?fi is (enabled|disabled|enabling|disabling)\\b");
+    private static final Pattern WIFI_CONNECTED_PATTERN =
+            Pattern.compile("(?i)^\\s*wi-?fi is connected(?: to \"([^\"]+)\"| to (\\S+)|\\s*$)");
+    private static final Pattern WIFI_DISCONNECTED_PATTERN =
+            Pattern.compile("(?i)^\\s*wi-?fi is (?:not connected|disconnected)\\b");
+    private static final Pattern BT_STATE_PATTERN =
+            Pattern.compile("(?i)^\\s*state:\\s*([A-Za-z0-9_]+)\\b");
+    private static final Pattern BT_ENABLED_PATTERN =
+            Pattern.compile("(?i)^\\s*enabled:\\s*(true|false)\\b");
+
     @SuppressWarnings("deprecation")
     private static JSONObject readWifi(Context context) throws Exception {
         JSONObject obj = new JSONObject();
+        Boolean enabled = null;
+        Boolean connected = null;
+        String ssid = null;
+        Integer rssi = null;
+
         try {
             WifiManager wm = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
             if (wm != null) {
-                boolean enabled = wm.isWifiEnabled();
-                obj.put("enabled", enabled);
-                WifiInfo info = enabled ? wm.getConnectionInfo() : null;
-                boolean connected = info != null && info.getNetworkId() != -1;
-                obj.put("connected", connected);
-                if (info != null) {
-                    String ssid = info.getSSID();
-                    if (ssid != null && !ssid.isEmpty() && !"<unknown ssid>".equals(ssid)) {
-                        if (ssid.startsWith("\"") && ssid.endsWith("\"") && ssid.length() >= 2) {
-                            ssid = ssid.substring(1, ssid.length() - 1);
+                try {
+                    enabled = wm.isWifiEnabled();
+                } catch (Exception | LinkageError ignored) {
+                    // Fall through to shell/settings.
+                }
+                if (Boolean.TRUE.equals(enabled)) {
+                    try {
+                        WifiInfo info = wm.getConnectionInfo();
+                        if (info != null) {
+                            connected = info.getNetworkId() != -1;
+                            String rawSsid = info.getSSID();
+                            if (rawSsid != null
+                                    && !rawSsid.isEmpty()
+                                    && !"<unknown ssid>".equals(rawSsid)) {
+                                if (rawSsid.startsWith("\"")
+                                        && rawSsid.endsWith("\"")
+                                        && rawSsid.length() >= 2) {
+                                    rawSsid = rawSsid.substring(1, rawSsid.length() - 1);
+                                }
+                                ssid = rawSsid;
+                            }
+                            if (info.getRssi() > -127) {
+                                rssi = info.getRssi();
+                            }
                         }
-                        obj.put("ssid", ssid);
-                    }
-                    if (info.getRssi() > -127) {
-                        obj.put("rssi", info.getRssi());
+                    } catch (Exception | LinkageError ignored) {
+                        // Location/AppOps may block getConnectionInfo under shell UID.
                     }
                 }
-                return obj;
             }
         } catch (Exception | LinkageError ignored) {
-            // Best-effort fallback.
+            // Fall through.
         }
-        obj.put("enabled", JSONObject.NULL);
-        obj.put("connected", JSONObject.NULL);
+
+        if (enabled == null || (Boolean.TRUE.equals(enabled) && (connected == null || ssid == null))) {
+            String status = runLocalCommandOutput(2, 16 << 10, "cmd", "wifi", "status");
+            for (String line : status.split("\\r?\\n")) {
+                Matcher stateMatcher = WIFI_STATE_PATTERN.matcher(line);
+                if (stateMatcher.find()) {
+                    String s = stateMatcher.group(1).toLowerCase(Locale.ROOT);
+                    if ("enabled".equals(s)) {
+                        enabled = true;
+                    } else if ("disabled".equals(s)) {
+                        enabled = false;
+                        connected = false;
+                    }
+                    continue;
+                }
+                Matcher connMatcher = WIFI_CONNECTED_PATTERN.matcher(line);
+                if (connMatcher.find()) {
+                    connected = true;
+                    String parsedSsid = connMatcher.group(1) != null ? connMatcher.group(1) : connMatcher.group(2);
+                    if (parsedSsid != null && !parsedSsid.isEmpty() && !"<unknown ssid>".equals(parsedSsid)) {
+                        ssid = parsedSsid;
+                    }
+                    continue;
+                }
+                if (WIFI_DISCONNECTED_PATTERN.matcher(line).find()) {
+                    connected = false;
+                }
+            }
+        }
+
+        if (enabled == null) {
+            int setting = readGlobalInt(context, Settings.Global.WIFI_ON);
+            if (setting >= 0) {
+                enabled = setting != 0;
+                if (!enabled) {
+                    connected = false;
+                }
+            }
+        }
+
+        obj.put("enabled", enabled != null ? enabled : JSONObject.NULL);
+        obj.put("connected", connected != null ? connected : JSONObject.NULL);
+        if (ssid != null && !ssid.isEmpty()) {
+            obj.put("ssid", ssid);
+        }
+        if (rssi != null) {
+            obj.put("rssi", rssi);
+        }
         return obj;
     }
 
     private static JSONObject readBluetooth(Context context) throws Exception {
         JSONObject obj = new JSONObject();
         JSONArray connected = new JSONArray();
+        Boolean enabled = null;
+
         try {
             BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
             BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
             if (adapter != null) {
-                boolean enabled = adapter.isEnabled();
-                obj.put("enabled", enabled);
-                if (enabled) {
-                    Set<BluetoothDevice> bonded = adapter.getBondedDevices();
-                    if (bonded != null) {
-                        for (BluetoothDevice device : bonded) {
-                            if (device == null || !isBluetoothConnected(device)) {
-                                continue;
+                try {
+                    enabled = adapter.isEnabled();
+                } catch (Exception | LinkageError ignored) {
+                    // Fall through.
+                }
+                if (Boolean.TRUE.equals(enabled)) {
+                    try {
+                        Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                        if (bonded != null) {
+                            for (BluetoothDevice device : bonded) {
+                                if (device == null || !isBluetoothConnected(device)) {
+                                    continue;
+                                }
+                                JSONObject item = new JSONObject();
+                                item.put("name", device.getName() != null ? device.getName() : device.getAddress());
+                                item.put("address", device.getAddress());
+                                int bat = bluetoothBatteryLevel(device);
+                                if (bat >= 0 && bat <= 100) {
+                                    item.put("battery", bat);
+                                }
+                                connected.put(item);
                             }
-                            JSONObject item = new JSONObject();
-                            item.put("name", device.getName() != null ? device.getName() : device.getAddress());
-                            item.put("address", device.getAddress());
-                            int bat = bluetoothBatteryLevel(device);
-                            if (bat >= 0 && bat <= 100) {
-                                item.put("battery", bat);
-                            }
-                            connected.put(item);
                         }
+                    } catch (Exception | LinkageError ignored) {
+                        // Android 12+ may restrict getBondedDevices under shell UID.
                     }
                 }
-                obj.put("connectedDevices", connected);
-                return obj;
             }
         } catch (Exception | LinkageError ignored) {
-            // Permissions vary by OS build.
+            // Fall through.
         }
-        int setting = readGlobalInt(context, Settings.Global.BLUETOOTH_ON);
-        obj.put("enabled", setting == 1 ? true : setting == 0 ? false : JSONObject.NULL);
+
+        if (enabled == null) {
+            String dump = runLocalCommandOutput(2, 16 << 10, "dumpsys", "-t", "2", "bluetooth_manager");
+            for (String line : dump.split("\\r?\\n")) {
+                Matcher stateMatcher = BT_STATE_PATTERN.matcher(line);
+                if (stateMatcher.find()) {
+                    String st = stateMatcher.group(1).toUpperCase(Locale.ROOT);
+                    if ("ON".equals(st) || "STATE_ON".equals(st) || "12".equals(st)) {
+                        enabled = true;
+                        break;
+                    }
+                    if ("OFF".equals(st)
+                            || "STATE_OFF".equals(st)
+                            || "10".equals(st)
+                            || "BLE_ON".equals(st)
+                            || "STATE_BLE_ON".equals(st)
+                            || "15".equals(st)) {
+                        enabled = false;
+                        break;
+                    }
+                }
+                Matcher enabledMatcher = BT_ENABLED_PATTERN.matcher(line);
+                if (enabledMatcher.find()) {
+                    enabled = "true".equalsIgnoreCase(enabledMatcher.group(1));
+                    break;
+                }
+            }
+        }
+
+        if (enabled == null) {
+            int setting = readGlobalInt(context, Settings.Global.BLUETOOTH_ON);
+            if (setting == 1) {
+                enabled = true;
+            } else if (setting == 0) {
+                enabled = false;
+            }
+        }
+
+        obj.put("enabled", enabled != null ? enabled : JSONObject.NULL);
         obj.put("connectedDevices", connected);
         return obj;
     }
