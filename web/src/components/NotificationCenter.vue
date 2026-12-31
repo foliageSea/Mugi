@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dialog'
 import type { AgentNotificationEvent } from '@/services/agent'
 
-const props = defineProps<{
+defineProps<{
   connected: boolean
   notifications: AgentNotificationEvent[]
   unread: number
@@ -67,95 +67,270 @@ function formatTime(ts: number) {
     </DialogTrigger>
     <DialogContent
       variant="control-center"
-      class="w-96 max-w-[92vw] p-4"
+      class="notification-popover"
       :show-overlay="false"
       :show-close-button="false"
     >
-      <div class="flex items-center justify-between gap-2">
-        <div>
-          <DialogTitle class="text-sm font-semibold">设备通知镜像</DialogTitle>
-          <DialogDescription class="text-xs text-muted-foreground">
+      <header class="popover-header">
+        <div class="popover-identity">
+          <DialogTitle class="popover-title">设备通知镜像</DialogTitle>
+          <DialogDescription class="popover-subtitle">
             实时捕获手机新通知与 Toast 提示
           </DialogDescription>
         </div>
-        <div class="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon-xs"
+        <div class="popover-actions">
+          <button
+            type="button"
+            class="popover-icon-btn"
             :aria-label="muted ? '开启弹窗提醒' : '静音弹窗提醒'"
             :title="muted ? '开启弹窗提醒' : '静音弹窗提醒'"
             @click="emit('update:muted', !muted)"
           >
-            <BellOff v-if="muted" class="size-3.5" />
-            <Bell v-else class="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
+            <BellOff v-if="muted" class="size-4" aria-hidden="true" />
+            <Bell v-else class="size-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="popover-icon-btn"
             aria-label="清空通知"
             title="清空通知"
             :disabled="!notifications.length"
             @click="emit('clear')"
           >
-            <Trash2 class="size-3.5" />
-          </Button>
+            <Trash2 class="size-4" aria-hidden="true" />
+          </button>
         </div>
-      </div>
+      </header>
 
-      <div v-if="!notifications.length" class="py-10 text-center text-xs text-muted-foreground">
-        暂无收到的手机通知
-      </div>
+      <div class="popover-body">
+        <div v-if="!notifications.length" class="notification-empty">
+          <Bell class="size-5 opacity-45" aria-hidden="true" />
+          <span>暂无收到的手机通知</span>
+        </div>
 
-      <div v-else class="mt-3 flex max-h-96 flex-col gap-2 overflow-auto">
-        <article
-          v-for="item in notifications"
-          :key="item.id"
-          class="rounded-lg border border-border/60 bg-background/60 p-2.5 text-xs"
-        >
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5">
-                <span class="truncate font-semibold">{{ item.title }}</span>
-                <span
-                  v-if="item.isToast"
-                  class="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground"
-                >
-                  Toast
-                </span>
+        <div v-else class="notification-list">
+          <article v-for="item in notifications" :key="item.id" class="notification-card">
+            <div class="notification-card-head">
+              <div class="notification-card-meta">
+                <div class="notification-card-title-row">
+                  <span class="notification-card-title">{{ item.title }}</span>
+                  <span v-if="item.isToast" class="notification-toast-badge">Toast</span>
+                </div>
+                <p class="notification-card-sub">{{ item.appName }} · {{ formatTime(item.ts) }}</p>
               </div>
-              <p class="mt-0.5 text-[11px] text-muted-foreground">
-                {{ item.appName }} · {{ formatTime(item.ts) }}
-              </p>
+              <button
+                type="button"
+                class="notification-dismiss-btn"
+                aria-label="移除该通知"
+                @click="emit('dismiss', item.id)"
+              >
+                <X class="size-3.5" aria-hidden="true" />
+              </button>
             </div>
-            <button
-              type="button"
-              class="rounded p-0.5 text-muted-foreground hover:bg-muted"
-              aria-label="移除该通知"
-              @click="emit('dismiss', item.id)"
-            >
-              <X class="size-3.5" />
-            </button>
-          </div>
-          <p v-if="item.text" class="mt-1.5 whitespace-pre-wrap break-words text-foreground/90">
-            {{ item.text }}
-          </p>
-          <div v-if="item.packageName" class="mt-2 flex justify-end">
-            <Button
-              size="xs"
-              variant="outline"
-              @click="
-                () => {
-                  open = false
-                  emit('openApp', item.packageName)
-                }
-              "
-            >
-              <ExternalLink class="size-3" data-icon="inline-start" />
-              打开应用
-            </Button>
-          </div>
-        </article>
+            <p v-if="item.text" class="notification-card-text">
+              {{ item.text }}
+            </p>
+            <div v-if="item.packageName" class="notification-card-footer">
+              <Button
+                size="xs"
+                variant="outline"
+                @click="
+                  () => {
+                    open = false
+                    emit('openApp', item.packageName)
+                  }
+                "
+              >
+                <ExternalLink class="size-3" data-icon="inline-start" />
+                打开应用
+              </Button>
+            </div>
+          </article>
+        </div>
       </div>
     </DialogContent>
   </Dialog>
 </template>
+
+<style scoped>
+:global(.notification-popover) {
+  --np-surface: light-dark(
+    color-mix(in srgb, var(--foreground) 4%, transparent),
+    rgb(18 24 36 / 58%)
+  );
+  --np-surface-hover: light-dark(
+    color-mix(in srgb, var(--foreground) 8%, transparent),
+    rgb(255 255 255 / 8%)
+  );
+  --np-line: light-dark(color-mix(in srgb, var(--foreground) 14%, transparent), #b9d3ff22);
+  --np-muted: light-dark(color-mix(in srgb, var(--foreground) 68%, transparent), #a8b7ce);
+  border-radius: 22px;
+  color: light-dark(var(--foreground), #f3f6ff);
+  box-shadow:
+    0 22px 64px light-dark(var(--glass-shadow), #0008),
+    0 4px 18px light-dark(color-mix(in srgb, var(--glass-shadow) 65%, transparent), #0006);
+}
+
+.popover-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 10px;
+}
+
+.popover-identity {
+  min-width: 0;
+}
+
+.popover-title {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.popover-subtitle {
+  margin-top: 2px;
+  color: var(--np-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.popover-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.popover-icon-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  color: var(--np-muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.popover-icon-btn:hover:not(:disabled) {
+  background: var(--np-surface-hover);
+  color: inherit;
+}
+
+.popover-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.popover-body {
+  padding: 2px 16px 16px;
+}
+
+.notification-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 16px;
+  border: 1px dashed var(--np-line);
+  border-radius: 14px;
+  color: var(--np-muted);
+  font-size: 12px;
+}
+
+.notification-list {
+  display: flex;
+  max-height: 380px;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+}
+
+.notification-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border: 1px solid var(--np-line);
+  border-radius: 14px;
+  background: var(--np-surface);
+  font-size: 12px;
+}
+
+.notification-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notification-card-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.notification-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.notification-card-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notification-toast-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--np-surface-hover);
+  color: var(--np-muted);
+  font-size: 10px;
+}
+
+.notification-card-sub {
+  margin-top: 2px;
+  color: var(--np-muted);
+  font-size: 11px;
+}
+
+.notification-dismiss-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: var(--np-muted);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.notification-dismiss-btn:hover {
+  background: var(--np-surface-hover);
+  color: inherit;
+}
+
+.notification-card-text {
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  opacity: 0.92;
+}
+
+.notification-card-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+</style>
