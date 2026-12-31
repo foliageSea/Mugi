@@ -197,7 +197,10 @@ public final class Main {
                 default:
                     System.err.println("mugi-agent: unknown subcommand: " + command);
                     System.exit(2);
+                    return;
             }
+            // Exit explicitly after one-shot commands so OEM non-daemon threads cannot hang app_process.
+            System.exit(0);
         } catch (IllegalArgumentException e) {
             System.err.println("mugi-agent: " + e.getMessage());
             System.exit(2);

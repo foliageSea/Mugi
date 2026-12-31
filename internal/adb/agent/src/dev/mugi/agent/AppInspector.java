@@ -31,13 +31,52 @@ public final class AppInspector {
 
     private AppInspector() {}
 
+    @SuppressWarnings("deprecation")
     public static byte[] renderIconPng(Context context, String packageId, int size) throws Exception {
         PackageManager pm = context.getPackageManager();
         ApplicationInfo app = pm.getApplicationInfo(packageId, 0);
-        if (app.icon == 0) {
-            throw new IllegalStateException("no icon declared for " + packageId);
+        Drawable icon = null;
+        if (app.icon != 0) {
+            try {
+                icon = pm.getDrawable(packageId, app.icon, app);
+            } catch (Exception | LinkageError ignored) {
+                // Fall through to Resources / launcher icon lookup.
+            }
+            if (icon == null) {
+                try {
+                    icon = pm.getResourcesForApplication(app).getDrawable(app.icon, null);
+                } catch (Exception | LinkageError ignored) {
+                    // Fall through.
+                }
+            }
         }
-        Drawable icon = pm.getDrawable(packageId, app.icon, app);
+        if (icon == null) {
+            try {
+                Intent launch = new Intent(Intent.ACTION_MAIN);
+                launch.addCategory(Intent.CATEGORY_LAUNCHER);
+                launch.setPackage(packageId);
+                List<ResolveInfo> resolved = pm.queryIntentActivities(launch, 0);
+                if (resolved != null && !resolved.isEmpty() && resolved.get(0) != null) {
+                    ResolveInfo first = resolved.get(0);
+                    int resId = first.getIconResource();
+                    if (resId != 0) {
+                        icon = pm.getResourcesForApplication(app).getDrawable(resId, null);
+                    }
+                    if (icon == null) {
+                        icon = first.loadIcon(pm);
+                    }
+                }
+            } catch (Exception | LinkageError ignored) {
+                // Fall through.
+            }
+        }
+        if (icon == null && app.icon != 0) {
+            try {
+                icon = pm.getApplicationIcon(app);
+            } catch (Exception | LinkageError ignored) {
+                // Fall through.
+            }
+        }
         if (icon == null) {
             throw new IllegalStateException("icon unavailable for " + packageId);
         }

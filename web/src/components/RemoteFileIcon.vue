@@ -22,33 +22,36 @@ const icons: Record<RemoteFileKind, string> = {
   document: documentIcon,
   file: fileIcon,
 }
+const thumbLoaded = ref(false)
 const thumbFailed = ref(false)
 watch(
   () => props.thumbnailUrl,
   () => {
+    thumbLoaded.value = false
     thumbFailed.value = false
   },
 )
-const activeSrc = computed(() =>
-  props.thumbnailUrl && !thumbFailed.value ? props.thumbnailUrl : icons[kind.value],
-)
-const isThumb = computed(() => !!props.thumbnailUrl && !thumbFailed.value)
+const showThumb = computed(() => !!props.thumbnailUrl && !thumbFailed.value)
 </script>
 
 <template>
   <span
-    class="file-kind-icon"
+    class="file-kind-icon relative"
     :data-kind="kind"
-    :data-thumbnail="isThumb || undefined"
+    :data-thumbnail="(showThumb && thumbLoaded) || undefined"
     aria-hidden="true"
   >
+    <img v-if="!showThumb || !thumbLoaded" :src="icons[kind]" alt="" draggable="false" />
     <img
-      :src="activeSrc"
+      v-if="showThumb"
+      :src="thumbnailUrl"
       alt=""
       draggable="false"
       loading="lazy"
-      :class="isThumb ? 'h-full w-full rounded-lg object-cover' : undefined"
-      @error="isThumb && (thumbFailed = true)"
+      class="rounded-lg object-cover"
+      :class="thumbLoaded ? 'opacity-100' : 'pointer-events-none absolute opacity-0'"
+      @load="thumbLoaded = true"
+      @error="thumbFailed = true"
     />
   </span>
 </template>

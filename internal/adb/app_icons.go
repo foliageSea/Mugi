@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"image/png"
 	"io"
@@ -128,13 +130,29 @@ func (c *Client) AppIcon(ctx context.Context, serial, pkg, key string) ([]byte, 
 	if err != nil || keys[pkg] != key {
 		return nil, fmt.Errorf("app icon revision unavailable")
 	}
-	if err := c.ensureAppIconDex(ctx, serial); err != nil {
-		return nil, err
+	var out []byte
+	// Fast path: reuse warm daemon if already running (avoids cold ART startup per icon).
+	if raw, rpcErr := c.AgentCall(ctx, serial, "app-icons-batch", map[string]any{"packages": []string{pkg}}); rpcErr == nil {
+		var payload struct {
+			Icons map[string]string `json:"icons"`
+		}
+		if json.Unmarshal(raw, &payload) == nil {
+			if encoded := payload.Icons[pkg]; encoded != "" {
+				if decoded, decErr := base64.StdEncoding.DecodeString(encoded); decErr == nil && validAppIconPNG(decoded) {
+					out = decoded
+				}
+			}
+		}
 	}
-	out, err := c.runAppIconADB(ctx, maxAppIconBytes, "-s", serial, "shell", "-T",
-		"CLASSPATH="+appIconRemote+" app_process /system/bin dev.mugi.icons.Main "+shellQuote(pkg))
-	if err != nil || !validAppIconPNG(out) {
-		return nil, fmt.Errorf("could not render app icon")
+	if len(out) == 0 {
+		if err := c.ensureAppIconDex(ctx, serial); err != nil {
+			return nil, err
+		}
+		out, err = c.runAppIconADB(ctx, maxAppIconBytes, "-s", serial, "shell", "-T",
+			"CLASSPATH="+appIconRemote+" app_process /system/bin dev.mugi.icons.Main "+shellQuote(pkg))
+		if err != nil || !validAppIconPNG(out) {
+			return nil, fmt.Errorf("could not render app icon")
+		}
 	}
 	if path != "" {
 		// Disk permissions, quota or platform-specific rename failures should

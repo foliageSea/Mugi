@@ -27,6 +27,8 @@ public final class Main {
             if (System.out.checkError()) {
                 throw new IllegalStateException("could not write PNG");
             }
+            // Exit explicitly so vendor framework non-daemon threads (e.g. Flyme EmsMonitor) cannot hang app_process.
+            System.exit(0);
         } catch (PackageManager.NameNotFoundException e) {
             System.err.println("app-icons: package not found: " + args[0]);
             System.exit(1);
