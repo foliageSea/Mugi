@@ -608,6 +608,24 @@ export class WebUsbConnection {
     }
   }
 
+  async agentControlAction(
+    action: string,
+    value = '',
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; state: AgentControlState }> {
+    try {
+      return await this.agentCall<{ ok: boolean; state: AgentControlState }>(
+        'control-action',
+        { action, value },
+        signal,
+      )
+    } catch {
+      const args = value ? [action, value] : [action]
+      const raw = await this.runAgentText('control-action', args, signal, 10000, 256 << 10)
+      return JSON.parse(raw) as { ok: boolean; state: AgentControlState }
+    }
+  }
+
   async setStreamVolume(
     stream: string,
     value: number,

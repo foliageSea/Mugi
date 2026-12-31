@@ -10,6 +10,8 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.hardware.display.DisplayManager;
+import android.hardware.input.InputManager;
 import android.media.AudioManager;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -17,18 +19,27 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.Display;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
-/** Structured device state, multi-channel volume, night mode, and independent clipboard access. */
+/** Structured device state, fast hardware control actions, and independent clipboard access. */
 public final class DeviceAgent {
     private static final String SHELL_PACKAGE = "com.android.shell";
+    private static final int INJECT_INPUT_EVENT_MODE_ASYNC = 0;
 
     private DeviceAgent() {}
 
@@ -46,6 +57,273 @@ public final class DeviceAgent {
         result.put("ringerMode", readRingerMode(context));
         result.put("nightMode", readNightMode(context));
         return result;
+    }
+
+    /**
+     * Executes a fast device control action inside the warm JVM and returns the updated controlState.
+     */
+    public static JSONObject controlAction(Context context, String action, String value)
+            throws Exception {
+        String op = action == null ? "" : action.trim();
+        String val = value == null ? "" : value.trim();
+        switch (op) {
+            case "home":
+                injectKey(KeyEvent.KEYCODE_HOME);
+                break;
+            case "back":
+                injectKey(KeyEvent.KEYCODE_BACK);
+                break;
+            case "recents":
+                injectKey(KeyEvent.KEYCODE_APP_SWITCH);
+                break;
+            case "wake":
+                injectKey(KeyEvent.KEYCODE_WAKEUP);
+                break;
+            case "sleep":
+                injectKey(KeyEvent.KEYCODE_SLEEP);
+                break;
+            case "power":
+                injectKey(KeyEvent.KEYCODE_POWER);
+                break;
+            case "volume-up":
+                adjustMediaVolume(context, AudioManager.ADJUST_RAISE);
+                break;
+            case "volume-down":
+                adjustMediaVolume(context, AudioManager.ADJUST_LOWER);
+                break;
+            case "mute":
+                injectKey(KeyEvent.KEYCODE_VOLUME_MUTE);
+                break;
+            case "media-volume":
+                setStreamVolume(context, "music", Integer.parseInt(val));
+                break;
+            case "brightness":
+                setLegacyBrightness(context, Integer.parseInt(val));
+                break;
+            case "display-brightness":
+                setDisplayBrightness(context, Integer.parseInt(val));
+                break;
+            case "auto-brightness":
+                setAutoBrightness(context, true);
+                break;
+            case "wifi":
+                setRadio(context, "wifi", parseEnableChoice(val));
+                break;
+            case "bluetooth":
+                setRadio(context, "bluetooth", parseEnableChoice(val));
+                break;
+            case "airplane":
+                setRadio(context, "airplane", parseEnableChoice(val));
+                break;
+            case "rotation":
+                setRotation(context, Integer.parseInt(val));
+                break;
+            case "auto-rotation":
+                setAutoRotation(context, true);
+                break;
+            case "stay-awake":
+                setStayAwake(context, parseBoolChoice(val));
+                break;
+            case "settings":
+                openSettings(context, Settings.ACTION_SETTINGS);
+                break;
+            case "wifi-settings":
+                openSettings(context, Settings.ACTION_WIFI_SETTINGS);
+                break;
+            case "bluetooth-settings":
+                openSettings(context, Settings.ACTION_BLUETOOTH_SETTINGS);
+                break;
+            default:
+                throw new IllegalArgumentException("unsupported control action: " + op);
+        }
+        JSONObject result = new JSONObject();
+        result.put("ok", true);
+        result.put("action", op);
+        result.put("state", controlState(context));
+        return result;
+    }
+
+    public static void injectKey(int keyCode) throws Exception {
+        long now = SystemClock.uptimeMillis();
+        KeyEvent down = new KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_DOWN,
+                keyCode,
+                0,
+                0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                0,
+                InputDevice.SOURCE_KEYBOARD);
+        KeyEvent up = new KeyEvent(
+                now,
+                now + 15,
+                KeyEvent.ACTION_UP,
+                keyCode,
+                0,
+                0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                0,
+                InputDevice.SOURCE_KEYBOARD);
+        Method getInstance = InputManager.class.getMethod("getInstance");
+        Object manager = getInstance.invoke(null);
+        Method inject = InputManager.class.getMethod("injectInputEvent", InputEvent.class, int.class);
+        Boolean okDown = (Boolean) inject.invoke(manager, down, INJECT_INPUT_EVENT_MODE_ASYNC);
+        Boolean okUp = (Boolean) inject.invoke(manager, up, INJECT_INPUT_EVENT_MODE_ASYNC);
+        if (!Boolean.TRUE.equals(okDown) || !Boolean.TRUE.equals(okUp)) {
+            throw new IllegalStateException("injectInputEvent failed for keycode " + keyCode);
+        }
+    }
+
+    private static void adjustMediaVolume(Context context, int direction) {
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) {
+            throw new IllegalStateException("AudioManager unavailable");
+        }
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0);
+    }
+
+    private static void setAutoBrightness(Context context, boolean enabled) {
+        Settings.System.putInt(
+                context.getContentResolver(),
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                enabled
+                        ? Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                        : Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+    }
+
+    private static void setLegacyBrightness(Context context, int value) {
+        int clamped = Math.max(0, Math.min(value, 255));
+        setAutoBrightness(context, false);
+        Settings.System.putInt(
+                context.getContentResolver(),
+                Settings.System.SCREEN_BRIGHTNESS,
+                clamped);
+    }
+
+    private static void setDisplayBrightness(Context context, int scaledMillionths) throws Exception {
+        int clamped = Math.max(0, Math.min(scaledMillionths, 1_000_000));
+        float level = clamped / 1_000_000f;
+        setAutoBrightness(context, false);
+        boolean applied = false;
+        try {
+            DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm != null) {
+                Method setBrightness = DisplayManager.class.getMethod("setBrightness", int.class, float.class);
+                setBrightness.invoke(dm, Display.DEFAULT_DISPLAY, level);
+                applied = true;
+            }
+        } catch (Exception | LinkageError ignored) {
+            // Fall through to system cmd.
+        }
+        if (!applied) {
+            String formatted = String.format(Locale.US, "%.6f", level);
+            if (!runLocalCommand("cmd", "display", "set-brightness", formatted)) {
+                setLegacyBrightness(context, Math.round(level * 255f));
+            }
+        }
+    }
+
+    private static void setRotation(Context context, int rotation) {
+        if (rotation < 0 || rotation > 3) {
+            throw new IllegalArgumentException("invalid rotation: " + rotation);
+        }
+        Settings.System.putInt(context.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, 0);
+        Settings.System.putInt(context.getContentResolver(), Settings.System.USER_ROTATION, rotation);
+    }
+
+    private static void setAutoRotation(Context context, boolean enabled) {
+        Settings.System.putInt(
+                context.getContentResolver(),
+                Settings.System.ACCELEROMETER_ROTATION,
+                enabled ? 1 : 0);
+    }
+
+    private static void setStayAwake(Context context, boolean enabled) {
+        int value = enabled
+                ? (BatteryManager.BATTERY_PLUGGED_AC
+                        | BatteryManager.BATTERY_PLUGGED_USB
+                        | BatteryManager.BATTERY_PLUGGED_WIRELESS)
+                : 0;
+        if (!Settings.Global.putInt(
+                context.getContentResolver(),
+                Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
+                value)) {
+            runLocalCommand("svc", "power", "stayon", enabled ? "true" : "false");
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void setRadio(Context context, String radio, boolean enabled) throws Exception {
+        String verb = enabled ? "enable" : "disable";
+        boolean ok = false;
+        if ("wifi".equals(radio)) {
+            ok = runLocalCommand("svc", "wifi", verb);
+            if (!ok) {
+                WifiManager wm = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    ok = wm.setWifiEnabled(enabled);
+                }
+            }
+        } else if ("bluetooth".equals(radio)) {
+            ok = runLocalCommand("cmd", "bluetooth_manager", verb);
+            if (!ok) {
+                BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+                BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+                if (adapter != null) {
+                    ok = enabled ? adapter.enable() : adapter.disable();
+                }
+            }
+        } else if ("airplane".equals(radio)) {
+            ok = runLocalCommand("cmd", "connectivity", "airplane-mode", verb);
+        }
+        if (!ok) {
+            throw new IllegalStateException("failed to toggle " + radio);
+        }
+        try {
+            Thread.sleep(160L);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void openSettings(Context context, String action) throws Exception {
+        try {
+            Intent intent = new Intent(action);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception | LinkageError ignored) {
+            if (!runLocalCommand("am", "start", "-a", action)) {
+                throw new IllegalStateException("failed to open settings: " + action);
+            }
+        }
+    }
+
+    private static boolean runLocalCommand(String... command) {
+        try {
+            Process proc = new ProcessBuilder(command).redirectErrorStream(true).start();
+            if (!proc.waitFor(4, TimeUnit.SECONDS)) {
+                proc.destroyForcibly();
+                return false;
+            }
+            return proc.exitValue() == 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean parseEnableChoice(String value) {
+        if ("enable".equals(value)) return true;
+        if ("disable".equals(value)) return false;
+        throw new IllegalArgumentException("expected enable or disable");
+    }
+
+    private static boolean parseBoolChoice(String value) {
+        if ("true".equals(value)) return true;
+        if ("false".equals(value)) return false;
+        throw new IllegalArgumentException("expected true or false");
     }
 
     public static JSONObject setStreamVolume(Context context, String streamName, int value) throws Exception {
@@ -323,7 +601,41 @@ public final class DeviceAgent {
         int mode = readSystemInt(context, Settings.System.SCREEN_BRIGHTNESS_MODE);
         obj.put("level", level >= 0 && level <= 255 ? level : JSONObject.NULL);
         obj.put("auto", mode == 1 ? true : mode == 0 ? false : JSONObject.NULL);
+        JSONObject displayBrightness = readDisplayBrightness(context);
+        if (displayBrightness != null) {
+            obj.put("display", displayBrightness);
+        }
         return obj;
+    }
+
+    private static JSONObject readDisplayBrightness(Context context) {
+        try {
+            DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm == null) return null;
+            Display display = dm.getDisplay(Display.DEFAULT_DISPLAY);
+            if (display == null) return null;
+            Method getInfo = Display.class.getMethod("getBrightnessInfo");
+            Object info = getInfo.invoke(display);
+            if (info == null) return null;
+            float brightness = readFloatField(info, "brightness");
+            float min = readFloatField(info, "brightnessMinimum");
+            float max = readFloatField(info, "brightnessMaximum");
+            if (brightness >= 0f && brightness <= 1f && min >= 0f && max > min && max <= 1f) {
+                JSONObject obj = new JSONObject();
+                obj.put("level", brightness);
+                obj.put("min", min);
+                obj.put("max", max);
+                return obj;
+            }
+        } catch (Exception | LinkageError ignored) {
+            // Pre-API 31 or restricted OEM build.
+        }
+        return null;
+    }
+
+    private static float readFloatField(Object target, String name) throws Exception {
+        Field field = target.getClass().getField(name);
+        return field.getFloat(target);
     }
 
     private static JSONObject readVolumes(Context context) throws Exception {

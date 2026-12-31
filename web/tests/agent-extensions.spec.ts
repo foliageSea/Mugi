@@ -7,6 +7,29 @@ const pngPixel = Buffer.from(
 
 async function setupAgentMocks(page: Page) {
   let clipboard = '手机初始剪贴板'
+  const controlActions: { action: string; value?: string }[] = []
+  let mediaVolume = 8
+  const makeControlState = () => ({
+    sdk: 35,
+    unlocked: true,
+    interactive: true,
+    airplane: false,
+    ringerMode: 'normal',
+    nightMode: 'no',
+    battery: { percent: 88, charging: false, status: '放电中', power: '未接电源' },
+    wifi: { enabled: true, connected: true, ssid: 'Office-5G', rssi: -52 },
+    bluetooth: {
+      enabled: true,
+      connectedDevices: [{ name: 'Pixel Buds', address: 'AA:BB', battery: 90 }],
+    },
+    brightness: { level: 150, auto: false, display: { level: 0.5, min: 0, max: 1 } },
+    volumes: {
+      music: { level: mediaVolume, min: 0, max: 15 },
+      ring: { level: 5, min: 0, max: 7 },
+      notification: { level: 4, min: 0, max: 7 },
+      alarm: { level: 6, min: 0, max: 7 },
+    },
+  })
   await page.route('**/api/**', async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname
@@ -16,6 +39,17 @@ async function setupAgentMocks(page: Page) {
       await route.fulfill({
         json: { devices: [{ serial: 'phone', model: 'Agent Phone', state: 'device' }] },
       })
+    } else if (path.endsWith('/agent/control-state')) {
+      await route.fulfill({ json: makeControlState() })
+    } else if (path.endsWith('/agent/control')) {
+      const body = req.postDataJSON() as { action: string; value?: string }
+      controlActions.push(body)
+      if (body.action === 'volume-up') mediaVolume = Math.min(15, mediaVolume + 1)
+      await route.fulfill({ json: { ok: true, state: makeControlState() } })
+    } else if (path.endsWith('/agent/volume')) {
+      const body = req.postDataJSON() as { stream?: string; value?: number }
+      if (body.stream === 'music' && typeof body.value === 'number') mediaVolume = body.value
+      await route.fulfill({ json: { level: mediaVolume, min: 0, max: 15 } })
     } else if (path.endsWith('/agent/clipboard')) {
       if (req.method() === 'PUT') {
         const body = req.postDataJSON() as { text?: string }
@@ -119,13 +153,23 @@ async function setupAgentMocks(page: Page) {
 
   await page.goto('/')
   await expect(page.getByRole('button', { name: '布局检查器', exact: true })).toBeEnabled()
-  return { getClipboard: () => clipboard }
+  return { getClipboard: () => clipboard, controlActions }
 }
 
 test('clipboard sync, notification mirroring, layout inspector and process profiler work end to end', async ({
   page,
 }) => {
   const state = await setupAgentMocks(page)
+
+  // DEX-first control center fast path
+  await page.getByRole('button', { name: '控制中心', exact: true }).click()
+  const controlDialog = page.getByRole('dialog', { name: '控制中心', exact: true })
+  await expect(controlDialog).toBeVisible()
+  await expect(controlDialog.getByText('8 / 15')).toBeVisible()
+  await controlDialog.getByRole('button', { name: '调高音量', exact: true }).click()
+  await expect(controlDialog.getByText('9 / 15')).toBeVisible()
+  await expect.poll(() => state.controlActions.some((a) => a.action === 'volume-up')).toBe(true)
+  await page.keyboard.press('Escape')
 
   // Notification mirroring arrives via WS
   await page.getByRole('button', { name: /设备通知/ }).click()

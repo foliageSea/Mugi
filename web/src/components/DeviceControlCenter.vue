@@ -46,9 +46,12 @@ import {
 } from '@/services/workbench'
 import {
   fetchAgentControlState,
+  isValidAgentControlState,
+  runAgentControlAction,
   setAgentNightMode,
   setAgentRingerMode,
   setAgentStreamVolume,
+  toDeviceControlState,
   type AgentControlState,
 } from '@/services/agent'
 import ConfirmOperation from './ConfirmOperation.vue'
@@ -154,15 +157,17 @@ const nightModes = [
 const agentBusy = ref(false)
 
 async function refreshAgentControl(signal?: AbortSignal) {
-  if (!props.connected || !props.serial) return
+  if (!props.connected || !props.serial) return null
   try {
     const res = await fetchAgentControlState(props.serial, signal)
-    if (res && typeof res.sdk === 'number' && res.volumes && typeof res.volumes === 'object') {
+    if (isValidAgentControlState(res)) {
       localAgentState.value = res
+      return res
     }
   } catch {
     /* Optional enhancement; shell controls remain functional. */
   }
+  return null
 }
 
 async function updateStreamVolume(stream: string, value: number) {
@@ -171,9 +176,14 @@ async function updateStreamVolume(stream: string, value: number) {
   try {
     const updated = await setAgentStreamVolume(props.serial, stream, value)
     if (activeAgentState.value) {
-      localAgentState.value = {
+      const nextAgent: AgentControlState = {
         ...activeAgentState.value,
         volumes: { ...activeAgentState.value.volumes, [stream]: updated },
+      }
+      localAgentState.value = nextAgent
+      if (stream === 'music') {
+        patchState({ volume: { level: updated.level, min: updated.min, max: updated.max } })
+        volumeFeedback.value = ''
       }
     }
   } catch (cause) {
@@ -219,11 +229,16 @@ async function selectNightMode(mode: 'auto' | 'yes' | 'no') {
   }
 }
 
-watch(open, (visible) => {
-  if (visible && props.connected && props.serial) {
-    void refreshAgentControl()
-  }
-})
+watch(
+  () => props.agentState,
+  (next) => {
+    if (!next || !open.value || write || reading.value) return
+    localAgentState.value = next
+    const mapped = toDeviceControlState(next)
+    state.value = mapped
+    brightnessDraft.value = sliderBrightness(mapped) ?? brightnessDraft.value
+  },
+)
 watch(
   () => props.contextKey,
   () => {
@@ -316,26 +331,32 @@ function emptyState(): DeviceControlState {
 async function sample(target: DeviceContext, signal: AbortSignal) {
   return parseControlState(await operate(target.serial, 'control-state', '', signal))
 }
-async function readControls() {
+async function readControls(silent = false) {
   const target = deviceContext()
   if (!open.value || !isCurrent(target) || reading.value) return
   const controller = new AbortController()
   readController = controller
   const validRead = () => readController === controller && open.value && isCurrent(target)
-  reading.value = true
+  if (!silent) reading.value = true
   volumeFeedback.value = ''
   try {
     await write?.promise
     if (!validRead()) return
-    const data = await sample(
-      target,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
-    )
+    const timeoutSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)])
+    const agent = await refreshAgentControl(timeoutSignal)
+    if (!validRead()) return
+    if (agent) {
+      const mapped = toDeviceControlState(agent)
+      state.value = mapped
+      brightnessDraft.value = sliderBrightness(mapped) ?? 50
+      return
+    }
+    const data = await sample(target, timeoutSignal)
     if (!validRead()) return
     state.value = data
     brightnessDraft.value = sliderBrightness(data) ?? 50
   } catch (cause) {
-    if (validRead()) {
+    if (validRead() && !silent) {
       state.value = null
       toast.error('读取设备状态失败：' + errorText(cause), {
         description: '点击控制中心右上角的刷新按钮重试。',
@@ -358,7 +379,17 @@ watch(
         return
       }
       announcement.value = ''
-      void readControls()
+      // Instant open when the warm DEX daemon already pushed the latest device state.
+      const pushed = props.agentState
+      if (isValidAgentControlState(pushed)) {
+        localAgentState.value = pushed
+        const mapped = toDeviceControlState(pushed)
+        state.value = mapped
+        brightnessDraft.value = sliderBrightness(mapped) ?? 50
+        void readControls(true)
+        return
+      }
+      void readControls(false)
       return
     }
     readController?.abort()
@@ -431,91 +462,136 @@ function run(command: Command) {
         if (!(await props.screenAction(command.screen, controller.signal)))
           throw new Error('设备未执行此操作')
       } else {
-        await operate(target.serial, command.operation, command.value, controller.signal)
-        sent = true
-        if (!validWrite()) return
-        if (command.operation === 'reboot') {
-          open.value = false
-          emit('reboot', target.key)
-          return
+        // Fast path: execute inside the warm DEX daemon and receive refreshed state in one RPC.
+        let handledByAgent = false
+        if (activeAgentState.value && command.operation !== 'reboot') {
+          try {
+            const nextAgent = await runAgentControlAction(
+              target.serial,
+              command.operation,
+              command.value ?? '',
+              controller.signal,
+            )
+            handledByAgent = true
+            sent = true
+            if (!validWrite()) return
+            localAgentState.value = nextAgent
+            if (!open.value) return
+            const mapped = toDeviceControlState(nextAgent)
+            state.value = mapped
+            if (brightnessWrite(operation) || operation === 'auto-brightness') {
+              const pct = sliderBrightness(mapped)
+              if (
+                pct !== null &&
+                (!brightnessWrite(operation) || revision === brightnessRevision)
+              ) {
+                brightnessDraft.value = pct
+              }
+            }
+            if (volume && mapped.volume && previousVolume) {
+              const actual = mapped.volume
+              if (actual.level === previousVolume.level) {
+                if (
+                  (volume === 'volume-up' && actual.level === actual.max) ||
+                  (volume === 'volume-down' && actual.level === actual.min)
+                )
+                  volumeFeedback.value = '已到音量边界'
+                else volumeFeedback.value = '媒体音量未变化'
+              }
+            }
+          } catch {
+            if (!validWrite()) return
+            handledByAgent = false
+          }
         }
-        if (!open.value) return
-        if (isNetwork(command.operation)) {
-          const network = command.operation
-          const enabled = command.value === 'enable'
-          let data: DeviceControlState | undefined
-          // Android radio transitions may outlast the command. Never infer the resulting state.
-          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3500)])
-          for (const delay of [0, 200, 500, 800]) {
-            if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
-            if (!visibleWrite() || signal.aborted) break
-            data = await sample(target, signal)
-            if (data[network] === enabled) break
-          }
-          if (!visibleWrite()) return
-          if (!data || data[network] === null) throw new Error('设备没有返回可确认的状态')
-          const { wifi, wifiConnected, bluetooth, airplane } = data
-          patchState({ wifi, wifiConnected, bluetooth, airplane })
-          if (data[network] !== enabled) {
-            toast.error(command.label + '未生效，已显示设备回读的状态。')
+        if (!handledByAgent) {
+          await operate(target.serial, command.operation, command.value, controller.signal)
+          sent = true
+          if (!validWrite()) return
+          if (command.operation === 'reboot') {
+            open.value = false
+            emit('reboot', target.key)
             return
           }
-        } else if (volume) {
-          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3500)])
-          let actual: DeviceControlState['volume'] = null
-          let changed = false
-          for (const delay of [120, 240, 450]) {
-            await new Promise((resolve) => setTimeout(resolve, delay))
-            if (!visibleWrite() || signal.aborted) break
-            const data = await sample(target, signal)
-            actual = data.volume ?? actual
-            if (!actual) continue
-            changed = previousVolume != null && actual.level !== previousVolume.level
-            if (changed || !previousVolume) break
-          }
-          if (!visibleWrite()) return
-          if (!actual) throw new Error('设备没有返回媒体音量')
-          patchState({ volume: actual })
-          if (!changed && previousVolume) {
-            if (
-              (volume === 'volume-up' && actual.level === actual.max) ||
-              (volume === 'volume-down' && actual.level === actual.min)
-            )
-              volumeFeedback.value = '已到音量边界'
-            else volumeFeedback.value = '媒体音量未变化'
-          }
-        } else if (brightnessWrite(operation) || operation === 'auto-brightness') {
-          const manual = brightnessWrite(operation)
-          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3500)])
-          let data: DeviceControlState | undefined
-          let percent: number | null = null
-          // The display service and SettingsProvider can publish updates after the write returns.
-          for (const delay of [120, 240, 450]) {
-            await new Promise((resolve) => setTimeout(resolve, delay))
+          if (!open.value) return
+          if (isNetwork(command.operation)) {
+            const network = command.operation
+            const enabled = command.value === 'enable'
+            let data: DeviceControlState | undefined
+            // Android radio transitions may outlast the command. Never infer the resulting state.
+            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3500)])
+            for (const delay of [0, 200, 500, 800]) {
+              if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+              if (!visibleWrite() || signal.aborted) break
+              data = await sample(target, signal)
+              if (data[network] === enabled) break
+            }
+            if (!visibleWrite()) return
+            if (!data || data[network] === null) throw new Error('设备没有返回可确认的状态')
+            const { wifi, wifiConnected, bluetooth, airplane } = data
+            patchState({ wifi, wifiConnected, bluetooth, airplane })
+            if (data[network] !== enabled) {
+              toast.error(command.label + '未生效，已显示设备回读的状态。')
+              return
+            }
+          } else if (volume) {
+            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3500)])
+            let actual: DeviceControlState['volume'] = null
+            let changed = false
+            for (const delay of [120, 240, 450]) {
+              await new Promise((resolve) => setTimeout(resolve, delay))
+              if (!visibleWrite() || signal.aborted) break
+              const data = await sample(target, signal)
+              actual = data.volume ?? actual
+              if (!actual) continue
+              changed = previousVolume != null && actual.level !== previousVolume.level
+              if (changed || !previousVolume) break
+            }
+            if (!visibleWrite()) return
+            if (!actual) throw new Error('设备没有返回媒体音量')
+            patchState({ volume: actual })
+            if (!changed && previousVolume) {
+              if (
+                (volume === 'volume-up' && actual.level === actual.max) ||
+                (volume === 'volume-down' && actual.level === actual.min)
+              )
+                volumeFeedback.value = '已到音量边界'
+              else volumeFeedback.value = '媒体音量未变化'
+            }
+          } else if (brightnessWrite(operation) || operation === 'auto-brightness') {
+            const manual = brightnessWrite(operation)
+            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3500)])
+            let data: DeviceControlState | undefined
+            let percent: number | null = null
+            // The display service and SettingsProvider can publish updates after the write returns.
+            for (const delay of [120, 240, 450]) {
+              await new Promise((resolve) => setTimeout(resolve, delay))
+              if (!visibleWrite() || (manual && queuedBrightness !== undefined)) return
+              data = await sample(target, signal)
+              percent = sliderBrightness(data)
+              if (
+                manual
+                  ? data.autoBrightness === false && percent === command.brightnessTarget
+                  : data.autoBrightness === true
+              )
+                break
+            }
             if (!visibleWrite() || (manual && queuedBrightness !== undefined)) return
-            data = await sample(target, signal)
-            percent = sliderBrightness(data)
-            if (
-              manual
-                ? data.autoBrightness === false && percent === command.brightnessTarget
-                : data.autoBrightness === true
-            )
-              break
-          }
-          if (!visibleWrite() || (manual && queuedBrightness !== undefined)) return
-          if (!data) throw new Error('设备没有返回亮度状态')
-          if (manual && (percent === null || data.autoBrightness !== false))
-            throw new Error('设备没有返回可确认的手动亮度')
-          if (!manual && data.autoBrightness !== true) throw new Error('设备没有确认自动亮度已开启')
-          patchState({
-            brightness: data.brightness,
-            displayBrightness: data.displayBrightness,
-            autoBrightness: data.autoBrightness,
-          })
-          if (revision === brightnessRevision) brightnessDraft.value = percent ?? 50
-          if (manual && percent !== command.brightnessTarget) {
-            toast.error('设备未达到目标亮度，已显示设备回读的亮度。')
-            return
+            if (!data) throw new Error('设备没有返回亮度状态')
+            if (manual && (percent === null || data.autoBrightness !== false))
+              throw new Error('设备没有返回可确认的手动亮度')
+            if (!manual && data.autoBrightness !== true)
+              throw new Error('设备没有确认自动亮度已开启')
+            patchState({
+              brightness: data.brightness,
+              displayBrightness: data.displayBrightness,
+              autoBrightness: data.autoBrightness,
+            })
+            if (revision === brightnessRevision) brightnessDraft.value = percent ?? 50
+            if (manual && percent !== command.brightnessTarget) {
+              toast.error('设备未达到目标亮度，已显示设备回读的亮度。')
+              return
+            }
           }
         }
       }
@@ -676,7 +752,7 @@ async function focusTitle(event: Event) {
           aria-label="刷新状态"
           title="刷新状态"
           :disabled="reading || !!busy"
-          @click="readControls"
+          @click="readControls(false)"
         >
           <RefreshCw aria-hidden="true" :class="{ 'motion-safe:animate-spin': reading }" />
         </button>
@@ -792,8 +868,21 @@ async function focusTitle(event: Event) {
                 >
                   <Minus aria-hidden="true" />
                 </button>
-                <span class="control-center-volume-meter" aria-hidden="true">
+                <span class="control-center-volume-meter relative" aria-hidden="true">
                   <span :style="{ width: volumeFill * 100 + '%' }" />
+                  <input
+                    v-if="activeAgentState && state?.volume"
+                    type="range"
+                    class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    :min="state.volume.min"
+                    :max="state.volume.max"
+                    :value="state.volume.level"
+                    :disabled="agentBusy || !!busy"
+                    aria-label="拖动媒体音量"
+                    @change="
+                      updateStreamVolume('music', Number(($event.target as HTMLInputElement).value))
+                    "
+                  />
                 </span>
                 <button
                   type="button"

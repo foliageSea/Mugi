@@ -36,7 +36,8 @@ Supported subcommands:
 - `files-search <path> <query> [limit]`: recursive search under `/sdcard`.
 - `thumbnail <path> [size]`: on-device thumbnail bytes (JPEG/PNG) for images, videos, and APKs.
 - `media-scan <path>`: invokes Android `MediaScannerConnection` so newly uploaded media shows up in Gallery immediately.
-- `control-state`: structured device control state (battery, unlock, Wi-Fi SSID, connected Bluetooth devices & battery, brightness, multi-stream volumes, ringer mode, night mode).
+- `control-state`: structured device control state (battery, unlock, Wi-Fi SSID, connected Bluetooth devices & battery, brightness & float `BrightnessInfo`, multi-stream volumes, ringer mode, night mode).
+- `control-action <action> [value]`: fast in-process control action (`home`, `back`, `recents`, `wake`, `sleep`, `power`, `volume-up`, `volume-down`, `mute`, `media-volume`, `brightness`, `display-brightness`, `auto-brightness`, `wifi`, `bluetooth`, `airplane`, `rotation`, `auto-rotation`, `stay-awake`, `settings`, `wifi-settings`, `bluetooth-settings`) returning the refreshed `control-state` snapshot in one RPC.
 - `set-stream-volume <stream> <value>`: adjusts `music`, `ring`, `notification`, `alarm`, or `voiceCall` stream volume.
 - `set-ringer-mode <normal|vibrate|silent>`: changes device ringer mode.
 - `set-night-mode <auto|yes|no>`: switches Android UI night mode.

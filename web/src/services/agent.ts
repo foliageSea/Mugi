@@ -11,6 +11,7 @@ import type {
   AgentProcessSnapshot,
   AgentUiHierarchy,
   AgentVolumeStream,
+  DeviceControlState,
 } from '@mugi/web-adb'
 import { requireWebUsbConnection } from './webusb'
 import { isWebUsbSerial } from './webusb-helpers'
@@ -118,13 +119,81 @@ export async function scanRemoteMedia(
   })
 }
 
+export function isValidAgentControlState(value: unknown): value is AgentControlState {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as Partial<AgentControlState>
+  return (
+    typeof candidate.sdk === 'number' &&
+    !!candidate.volumes &&
+    typeof candidate.volumes === 'object' &&
+    !!candidate.wifi &&
+    typeof candidate.wifi === 'object'
+  )
+}
+
+export function toDeviceControlState(agent: AgentControlState): DeviceControlState {
+  const music = agent.volumes?.music
+  const display = agent.brightness?.display
+  const validDisplay =
+    display &&
+    typeof display.level === 'number' &&
+    typeof display.min === 'number' &&
+    typeof display.max === 'number' &&
+    display.max > display.min
+      ? { level: display.level, min: display.min, max: display.max }
+      : null
+  return {
+    wifi: typeof agent.wifi?.enabled === 'boolean' ? agent.wifi.enabled : null,
+    wifiConnected: typeof agent.wifi?.connected === 'boolean' ? agent.wifi.connected : null,
+    bluetooth: typeof agent.bluetooth?.enabled === 'boolean' ? agent.bluetooth.enabled : null,
+    airplane: typeof agent.airplane === 'boolean' ? agent.airplane : null,
+    brightness: typeof agent.brightness?.level === 'number' ? agent.brightness.level : null,
+    displayBrightness: validDisplay,
+    autoBrightness: typeof agent.brightness?.auto === 'boolean' ? agent.brightness.auto : null,
+    volume:
+      music &&
+      typeof music.level === 'number' &&
+      typeof music.min === 'number' &&
+      typeof music.max === 'number'
+        ? { level: music.level, min: music.min, max: music.max }
+        : null,
+  }
+}
+
 export async function fetchAgentControlState(
   serial: string,
   signal?: AbortSignal,
 ): Promise<AgentControlState> {
   const usb = requireWebUsbConnection(serial)
-  if (usb) return usb.agentControlState(signal)
-  return requestJson<AgentControlState>(`${devicePath(serial)}/agent/control-state`, { signal })
+  const res = usb
+    ? await usb.agentControlState(signal)
+    : await requestJson<AgentControlState>(`${devicePath(serial)}/agent/control-state`, { signal })
+  if (!isValidAgentControlState(res)) throw new Error('设备未返回有效的 Agent 控制状态')
+  return res
+}
+
+export async function runAgentControlAction(
+  serial: string,
+  action: string,
+  value = '',
+  signal?: AbortSignal,
+): Promise<AgentControlState> {
+  const usb = requireWebUsbConnection(serial)
+  const res = usb
+    ? await usb.agentControlAction(action, value, signal)
+    : await requestJson<{ ok?: boolean; state?: AgentControlState }>(
+        `${devicePath(serial)}/agent/control`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, value }),
+          signal,
+        },
+      )
+  if (!res?.ok || !isValidAgentControlState(res.state)) {
+    throw new Error('设备未返回有效的 Agent 控制响应')
+  }
+  return res.state
 }
 
 export async function setAgentStreamVolume(

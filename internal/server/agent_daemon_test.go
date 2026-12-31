@@ -17,10 +17,11 @@ import (
 
 type agentDaemonStub struct {
 	stubBackend
-	clipboard string
-	nightMode string
-	ringer    string
-	volume    int
+	clipboard  string
+	nightMode  string
+	ringer     string
+	volume     int
+	lastAction string
 }
 
 func (b *agentDaemonStub) AgentControlState(context.Context, string) (*adb.AgentControlState, error) {
@@ -35,6 +36,10 @@ func (b *agentDaemonStub) AgentControlState(context.Context, string) (*adb.Agent
 		},
 	}
 	return st, nil
+}
+func (b *agentDaemonStub) AgentControlAction(ctx context.Context, serial, action, value string) (*adb.AgentControlState, error) {
+	b.lastAction = action + ":" + value
+	return b.AgentControlState(ctx, serial)
 }
 func (b *agentDaemonStub) AgentSetStreamVolume(_ context.Context, _, _ string, value int) (*adb.AgentVolumeStream, error) {
 	b.volume = value
@@ -73,8 +78,26 @@ func TestAgentDaemonHTTPAndWebSocket(t *testing.T) {
 		t.Fatalf("control-state = %d %s", res.Code, res.Body.String())
 	}
 
+	// Fast control action
+	req := localRequest("POST", "/api/devices/test/agent/control", strings.NewReader(`{"action":"home"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != 200 || stub.lastAction != "home:" || !strings.Contains(res.Body.String(), `"ok":true`) {
+		t.Fatalf("control-action = %d last=%q %s", res.Code, stub.lastAction, res.Body.String())
+	}
+
+	// Reject invalid control action
+	req = localRequest("POST", "/api/devices/test/agent/control", strings.NewReader(`{"action":"shell","value":"id"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != 400 {
+		t.Fatalf("expected 400 for invalid control action, got %d", res.Code)
+	}
+
 	// Set volume
-	req := localRequest("POST", "/api/devices/test/agent/volume", strings.NewReader(`{"stream":"ring","value":4}`))
+	req = localRequest("POST", "/api/devices/test/agent/volume", strings.NewReader(`{"stream":"ring","value":4}`))
 	req.Header.Set("Content-Type", "application/json")
 	res = httptest.NewRecorder()
 	router.ServeHTTP(res, req)

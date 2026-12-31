@@ -43,6 +43,11 @@ export interface AgentControlState {
   brightness: {
     level: number | null
     auto: boolean | null
+    display?: {
+      level: number
+      min: number
+      max: number
+    }
   }
   volumes: Record<string, AgentVolumeStream>
 }

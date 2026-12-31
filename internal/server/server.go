@@ -179,6 +179,7 @@ func (s *Server) Router(webFS http.FileSystem) *gin.Engine {
 		local.POST("/devices/:serial/agent/apps/icons", s.agentAppIconsBatch)
 		local.GET("/devices/:serial/agent/apps/:package/details", s.agentAppDetails)
 		local.GET("/devices/:serial/agent/control-state", s.agentControlState)
+		local.POST("/devices/:serial/agent/control", s.agentControlAction)
 		local.POST("/devices/:serial/agent/volume", s.agentSetVolume)
 		local.POST("/devices/:serial/agent/night-mode", s.agentSetNightMode)
 		local.GET("/devices/:serial/agent/clipboard", s.agentGetClipboard)

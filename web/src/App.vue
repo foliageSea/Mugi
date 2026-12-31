@@ -45,6 +45,7 @@ import { api, errorText } from '@/services/api'
 import { stopCastSession } from '@/services/castSessions'
 import type { MetricSample } from '@/services/metrics'
 import { operate, parseBatteryState, type BatteryState } from '@/services/workbench'
+import { runAgentControlAction } from '@/services/agent'
 import { useDesktop } from '@/composables/useDesktop'
 import { useDeviceAgent } from '@/composables/useDeviceAgent'
 import { useDockMagnification } from '@/composables/useDockMagnification'
@@ -289,7 +290,16 @@ async function topbarScreenAction(action: 'wake' | 'off' | 'lock', signal?: Abor
   const controller = casts.find(({ id }) => id === activeId.value) ?? casts[0]
   if (!controller) {
     if (action === 'off') return false
-    await operate(target, action === 'wake' ? 'wake' : 'sleep', '', signal)
+    const op = action === 'wake' ? 'wake' : 'sleep'
+    if (agentState.value) {
+      try {
+        await runAgentControlAction(target, op, '', signal)
+      } catch {
+        await operate(target, op, '', signal)
+      }
+    } else {
+      await operate(target, op, '', signal)
+    }
   } else {
     const success =
       action === 'wake'

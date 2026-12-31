@@ -14,6 +14,7 @@ import (
 
 type agentDaemonBackend interface {
 	AgentControlState(ctx context.Context, serial string) (*adb.AgentControlState, error)
+	AgentControlAction(ctx context.Context, serial, action, value string) (*adb.AgentControlState, error)
 	AgentSetStreamVolume(ctx context.Context, serial, stream string, value int) (*adb.AgentVolumeStream, error)
 	AgentSetRingerMode(ctx context.Context, serial, mode string) (string, error)
 	AgentSetNightMode(ctx context.Context, serial, mode string) (string, error)
@@ -44,6 +45,35 @@ func (s *Server) agentControlState(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, state)
+}
+
+func (s *Server) agentControlAction(c *gin.Context) {
+	b, ok := s.agentDaemonBackend(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Action string `json:"action" binding:"required"`
+		Value  string `json:"value"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err)
+		return
+	}
+	if _, err := adb.OperationCommand(req.Action, req.Value); err != nil {
+		fail(c, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
+	defer cancel()
+	state, err := b.AgentControlAction(ctx, c.Param("serial"), req.Action, req.Value)
+	if err != nil {
+		fail(c, http.StatusBadGateway, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"ok": true, "state": state})
 }
 
 func (s *Server) agentSetVolume(c *gin.Context) {

@@ -36,6 +36,12 @@ type AgentBluetoothDevice struct {
 	Battery *int   `json:"battery,omitempty"`
 }
 
+type AgentDisplayBrightness struct {
+	Level float64 `json:"level"`
+	Min   float64 `json:"min"`
+	Max   float64 `json:"max"`
+}
+
 type AgentControlState struct {
 	SDK         int  `json:"sdk"`
 	Unlocked    bool `json:"unlocked"`
@@ -63,8 +69,9 @@ type AgentControlState struct {
 		ConnectedDevices []AgentBluetoothDevice `json:"connectedDevices"`
 	} `json:"bluetooth"`
 	Brightness struct {
-		Level *int  `json:"level"`
-		Auto  *bool `json:"auto"`
+		Level   *int                    `json:"level"`
+		Auto    *bool                   `json:"auto"`
+		Display *AgentDisplayBrightness `json:"display,omitempty"`
 	} `json:"brightness"`
 	Volumes map[string]AgentVolumeStream `json:"volumes"`
 }
@@ -413,6 +420,52 @@ func (c *Client) AgentControlState(ctx context.Context, serial string) (*AgentCo
 		return nil, fmt.Errorf("decode control state: %w", err)
 	}
 	return &state, nil
+}
+
+func validAgentControlAction(action string) bool {
+	switch action {
+	case "home", "back", "recents", "wake", "sleep", "power",
+		"volume-up", "volume-down", "mute", "media-volume",
+		"brightness", "display-brightness", "auto-brightness",
+		"wifi", "bluetooth", "airplane",
+		"rotation", "auto-rotation", "stay-awake",
+		"settings", "wifi-settings", "bluetooth-settings":
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *Client) AgentControlAction(ctx context.Context, serial, action, value string) (*AgentControlState, error) {
+	if !validAgentControlAction(action) {
+		return nil, errors.New("不支持的设备控制操作")
+	}
+	if _, err := OperationCommand(action, value); err != nil {
+		return nil, err
+	}
+	raw, err := c.AgentCall(ctx, serial, "control-action", map[string]any{
+		"action": action,
+		"value":  value,
+	})
+	if err != nil {
+		args := []string{action}
+		if value != "" {
+			args = append(args, value)
+		}
+		out, fallbackErr := c.runAgentCommand(ctx, serial, 10*time.Second, 256<<10, "control-action", args...)
+		if fallbackErr != nil {
+			return nil, err
+		}
+		raw = out
+	}
+	var payload struct {
+		OK    bool              `json:"ok"`
+		State AgentControlState `json:"state"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("decode control action: %w", err)
+	}
+	return &payload.State, nil
 }
 
 func (c *Client) AgentSetStreamVolume(ctx context.Context, serial, stream string, value int) (*AgentVolumeStream, error) {

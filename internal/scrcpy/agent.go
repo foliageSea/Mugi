@@ -47,6 +47,10 @@ func (b *AdbBackend) AgentControlState(ctx context.Context, serial string) (*adb
 	return b.Adb.AgentControlState(ctx, serial)
 }
 
+func (b *AdbBackend) AgentControlAction(ctx context.Context, serial, action, value string) (*adb.AgentControlState, error) {
+	return b.Adb.AgentControlAction(ctx, serial, action, value)
+}
+
 func (b *AdbBackend) AgentSetStreamVolume(ctx context.Context, serial, stream string, value int) (*adb.AgentVolumeStream, error) {
 	return b.Adb.AgentSetStreamVolume(ctx, serial, stream, value)
 }

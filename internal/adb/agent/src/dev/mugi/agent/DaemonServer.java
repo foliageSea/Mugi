@@ -136,6 +136,11 @@ public final class DaemonServer {
                 return FileAgent.mediaScan(context, params.optString("path", ""));
             case "control-state":
                 return DeviceAgent.controlState(context);
+            case "control-action":
+                return DeviceAgent.controlAction(
+                        context,
+                        params.optString("action", ""),
+                        params.optString("value", ""));
             case "set-stream-volume":
                 return DeviceAgent.setStreamVolume(
                         context,

@@ -20,6 +20,7 @@ import java.util.Arrays;
  *   thumbnail <path> [size]
  *   media-scan <path>
  *   control-state
+ *   control-action <action> [value]
  *   set-stream-volume <stream> <value>
  *   set-ringer-mode <normal|vibrate|silent>
  *   set-night-mode <auto|yes|no>
@@ -117,6 +118,16 @@ public final class Main {
                 case "control-state": {
                     Context ctx = ContextBootstrap.foregroundContext();
                     writeJson(DeviceAgent.controlState(ctx));
+                    break;
+                }
+                case "control-action": {
+                    if (args.length < 2 || args.length > 3) {
+                        System.err.println("mugi-agent: expected <action> [value]");
+                        System.exit(2);
+                        return;
+                    }
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    writeJson(DeviceAgent.controlAction(ctx, args[1], args.length == 3 ? args[2] : ""));
                     break;
                 }
                 case "set-stream-volume": {
