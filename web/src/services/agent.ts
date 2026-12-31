@@ -1,11 +1,16 @@
 import type {
   AgentApp,
   AgentAppDetails,
+  AgentControlState,
+  AgentEventFrame,
+  AgentEventListener,
   AgentFileSearchResult,
   AgentMediaScanResult,
+  AgentVolumeStream,
 } from '@mugi/web-adb'
 import { requireWebUsbConnection } from './webusb'
 import { isWebUsbSerial } from './webusb-helpers'
+import { webSocketURL } from './desktop'
 
 export type {
   AgentApp,
@@ -13,9 +18,14 @@ export type {
   AgentPermission,
   AgentComponent,
   AgentAppDetails,
+  AgentControlState,
+  AgentBluetoothDevice,
+  AgentEventFrame,
+  AgentEventListener,
   AgentFileSearchEntry,
   AgentFileSearchResult,
   AgentMediaScanResult,
+  AgentVolumeStream,
 } from '@mugi/web-adb'
 
 const devicePath = (serial: string) => `/api/devices/${encodeURIComponent(serial)}`
@@ -96,4 +106,158 @@ export async function scanRemoteMedia(
     body: JSON.stringify({ path }),
     signal,
   })
+}
+
+export async function fetchAgentControlState(
+  serial: string,
+  signal?: AbortSignal,
+): Promise<AgentControlState> {
+  const usb = requireWebUsbConnection(serial)
+  if (usb) return usb.agentControlState(signal)
+  return requestJson<AgentControlState>(`${devicePath(serial)}/agent/control-state`, { signal })
+}
+
+export async function setAgentStreamVolume(
+  serial: string,
+  stream: string,
+  value: number,
+  signal?: AbortSignal,
+): Promise<AgentVolumeStream> {
+  const usb = requireWebUsbConnection(serial)
+  if (usb) return usb.setStreamVolume(stream, value, signal)
+  return requestJson<AgentVolumeStream>(`${devicePath(serial)}/agent/volume`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stream, value }),
+    signal,
+  })
+}
+
+export async function setAgentRingerMode(
+  serial: string,
+  mode: 'normal' | 'vibrate' | 'silent',
+  signal?: AbortSignal,
+): Promise<{ ringerMode: string }> {
+  const usb = requireWebUsbConnection(serial)
+  if (usb) return usb.setRingerMode(mode, signal)
+  return requestJson<{ ringerMode: string }>(`${devicePath(serial)}/agent/volume`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ringerMode: mode }),
+    signal,
+  })
+}
+
+export async function setAgentNightMode(
+  serial: string,
+  mode: 'auto' | 'yes' | 'no',
+  signal?: AbortSignal,
+): Promise<{ nightMode: string }> {
+  const usb = requireWebUsbConnection(serial)
+  if (usb) return usb.setNightMode(mode, signal)
+  return requestJson<{ nightMode: string }>(`${devicePath(serial)}/agent/night-mode`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode }),
+    signal,
+  })
+}
+
+export async function getDeviceClipboard(serial: string, signal?: AbortSignal): Promise<string> {
+  const usb = requireWebUsbConnection(serial)
+  if (usb) return usb.getClipboard(signal)
+  const data = await requestJson<{ text?: string }>(`${devicePath(serial)}/agent/clipboard`, {
+    signal,
+  })
+  return typeof data.text === 'string' ? data.text : ''
+}
+
+export async function setDeviceClipboard(
+  serial: string,
+  text: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const usb = requireWebUsbConnection(serial)
+  if (usb) return usb.setClipboard(text, signal)
+  await requestJson(`${devicePath(serial)}/agent/clipboard`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+    signal,
+  })
+}
+
+export function connectAgentEvents(
+  serial: string,
+  onEvent: AgentEventListener,
+  onStatus?: (ready: boolean) => void,
+): () => void {
+  if (!serial) return () => {}
+  if (isWebUsbSerial(serial)) {
+    const controller = new AbortController()
+    let unsubscribe: (() => void) | undefined
+    const usb = (() => {
+      try {
+        return requireWebUsbConnection(serial)
+      } catch {
+        return undefined
+      }
+    })()
+    if (!usb) return () => {}
+    void usb
+      .subscribeAgentEvents(onEvent, controller.signal)
+      .then((unsub) => {
+        if (controller.signal.aborted) {
+          unsub()
+          return
+        }
+        unsubscribe = unsub
+        onStatus?.(true)
+      })
+      .catch(() => {
+        onStatus?.(false)
+      })
+    return () => {
+      controller.abort()
+      unsubscribe?.()
+      onStatus?.(false)
+    }
+  }
+
+  let closed = false
+  let ws: WebSocket | undefined
+  try {
+    ws = new WebSocket(webSocketURL(`/ws/devices/${encodeURIComponent(serial)}/agent/events`))
+    ws.onmessage = (event) => {
+      if (closed || typeof event.data !== 'string') return
+      try {
+        const msg = JSON.parse(event.data) as {
+          type?: string
+          event?: string
+          ts?: number
+          data?: unknown
+        }
+        if (msg.type === 'ready') {
+          onStatus?.(true)
+        } else if (msg.type === 'event' && msg.event) {
+          onEvent({ event: msg.event, ts: msg.ts ?? Date.now(), data: msg.data })
+        }
+      } catch {
+        /* ignore malformed frame */
+      }
+    }
+    ws.onerror = () => {
+      onStatus?.(false)
+    }
+    ws.onclose = () => {
+      onStatus?.(false)
+    }
+  } catch {
+    onStatus?.(false)
+  }
+  return () => {
+    closed = true
+    ws?.close()
+    onStatus?.(false)
+  }
 }

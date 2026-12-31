@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mugi/internal/hostexec"
@@ -49,7 +50,9 @@ type FileInfo struct {
 
 // Client locates and shells out to the adb binary.
 type Client struct {
-	Bin string
+	Bin       string
+	daemonsMu sync.Mutex
+	daemons   map[string]*AgentDaemon
 }
 
 // New returns a Client using the adb binary found in PATH (or the ADB
@@ -242,6 +245,7 @@ func (c *Client) Disconnect(serial string) error {
 		return ErrDeviceNotFound
 	}
 
+	c.CloseAgent(serial)
 	stdout, stderr, err := c.run(15*time.Second, "disconnect", serial)
 	if err != nil {
 		return fmt.Errorf("adb disconnect failed: %w: %s", err, strings.TrimSpace(stdout+stderr))
@@ -255,6 +259,7 @@ func (c *Client) Disconnect(serial string) error {
 // KillServer releases USB interfaces claimed by the local adb server. This is
 // used before a browser takes ownership of the ADB interface through WebUSB.
 func (c *Client) KillServer() error {
+	c.CloseAllAgents()
 	_, stderr, err := c.run(10*time.Second, "kill-server")
 	if err != nil {
 		return fmt.Errorf("adb kill-server failed: %v: %s", err, stderr)

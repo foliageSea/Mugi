@@ -178,6 +178,11 @@ func (s *Server) Router(webFS http.FileSystem) *gin.Engine {
 		local.GET("/devices/:serial/agent/apps", s.agentApps)
 		local.POST("/devices/:serial/agent/apps/icons", s.agentAppIconsBatch)
 		local.GET("/devices/:serial/agent/apps/:package/details", s.agentAppDetails)
+		local.GET("/devices/:serial/agent/control-state", s.agentControlState)
+		local.POST("/devices/:serial/agent/volume", s.agentSetVolume)
+		local.POST("/devices/:serial/agent/night-mode", s.agentSetNightMode)
+		local.GET("/devices/:serial/agent/clipboard", s.agentGetClipboard)
+		local.PUT("/devices/:serial/agent/clipboard", s.agentSetClipboard)
 		local.GET("/devices/:serial/unlock-status", s.unlockStatus)
 		local.GET("/devices/:serial/metrics", s.deviceMetrics)
 		local.GET("/devices/:serial/logcat/processes", s.logcatProcesses)
@@ -208,6 +213,7 @@ func (s *Server) Router(webFS http.FileSystem) *gin.Engine {
 
 	r.GET("/ws/devices/:serial/terminal", s.requireLocalAccess, s.deviceTerminal)
 	r.GET("/ws/devices/:serial/logcat", s.requireLocalAccess, s.deviceLogcat)
+	r.GET("/ws/devices/:serial/agent/events", s.requireLocalAccess, s.agentEventsWS)
 	r.GET("/ws/sessions/:id/:channel", func(c *gin.Context) {
 		if s.externalRequest(c.Request) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{

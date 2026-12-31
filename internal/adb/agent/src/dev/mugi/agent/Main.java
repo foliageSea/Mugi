@@ -11,6 +11,7 @@ import java.util.Arrays;
  * Unified device-side agent entry point executed under app_process (shell UID).
  *
  * Supported commands:
+ *   daemon
  *   apps-list
  *   app-icons-batch <pkg1> [pkg2 ...]
  *   app-details <pkg>
@@ -18,6 +19,12 @@ import java.util.Arrays;
  *   files-search <path> <query> [limit]
  *   thumbnail <path> [size]
  *   media-scan <path>
+ *   control-state
+ *   set-stream-volume <stream> <value>
+ *   set-ringer-mode <normal|vibrate|silent>
+ *   set-night-mode <auto|yes|no>
+ *   clipboard-get
+ *   clipboard-set <text>
  */
 public final class Main {
     private Main() {}
@@ -31,6 +38,10 @@ public final class Main {
         String command = args[0];
         try {
             switch (command) {
+                case "daemon": {
+                    new DaemonServer().run();
+                    break;
+                }
                 case "apps-list": {
                     Context ctx = ContextBootstrap.foregroundContext();
                     writeJson(AppInspector.listApps(ctx));
@@ -98,6 +109,56 @@ public final class Main {
                     }
                     Context ctx = ContextBootstrap.foregroundContext();
                     writeJson(FileAgent.mediaScan(ctx, args[1]));
+                    break;
+                }
+                case "control-state": {
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    writeJson(DeviceAgent.controlState(ctx));
+                    break;
+                }
+                case "set-stream-volume": {
+                    if (args.length != 3) {
+                        System.err.println("mugi-agent: expected <stream> <value>");
+                        System.exit(2);
+                        return;
+                    }
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    writeJson(DeviceAgent.setStreamVolume(ctx, args[1], Integer.parseInt(args[2])));
+                    break;
+                }
+                case "set-ringer-mode": {
+                    if (args.length != 2) {
+                        System.err.println("mugi-agent: expected <normal|vibrate|silent>");
+                        System.exit(2);
+                        return;
+                    }
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    writeJson(DeviceAgent.setRingerMode(ctx, args[1]));
+                    break;
+                }
+                case "set-night-mode": {
+                    if (args.length != 2) {
+                        System.err.println("mugi-agent: expected <auto|yes|no>");
+                        System.exit(2);
+                        return;
+                    }
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    writeJson(DeviceAgent.setNightMode(ctx, args[1]));
+                    break;
+                }
+                case "clipboard-get": {
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    writeJson(DeviceAgent.getClipboard(ctx));
+                    break;
+                }
+                case "clipboard-set": {
+                    if (args.length != 2) {
+                        System.err.println("mugi-agent: expected text argument");
+                        System.exit(2);
+                        return;
+                    }
+                    Context ctx = ContextBootstrap.foregroundContext();
+                    writeJson(DeviceAgent.setClipboard(ctx, args[1]));
                     break;
                 }
                 default:

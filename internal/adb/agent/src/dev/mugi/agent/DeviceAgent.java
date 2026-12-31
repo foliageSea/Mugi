@@ -1,0 +1,568 @@
+package dev.mugi.agent;
+
+import android.app.KeyguardManager;
+import android.app.UiModeManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioManager;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+import android.provider.Settings;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.lang.reflect.Method;
+import java.util.Locale;
+import java.util.Set;
+
+/** Structured device state, multi-channel volume, night mode, and independent clipboard access. */
+public final class DeviceAgent {
+    private static final String SHELL_PACKAGE = "com.android.shell";
+
+    private DeviceAgent() {}
+
+    public static JSONObject controlState(Context context) throws Exception {
+        JSONObject result = new JSONObject();
+        result.put("sdk", Build.VERSION.SDK_INT);
+        result.put("battery", readBattery(context));
+        result.put("unlocked", isUnlocked(context));
+        result.put("interactive", isInteractive(context));
+        result.put("wifi", readWifi(context));
+        result.put("bluetooth", readBluetooth(context));
+        result.put("airplane", readGlobalInt(context, Settings.Global.AIRPLANE_MODE_ON) == 1);
+        result.put("brightness", readBrightness(context));
+        result.put("volumes", readVolumes(context));
+        result.put("ringerMode", readRingerMode(context));
+        result.put("nightMode", readNightMode(context));
+        return result;
+    }
+
+    public static JSONObject setStreamVolume(Context context, String streamName, int value) throws Exception {
+        int stream = resolveStream(streamName);
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) {
+            throw new IllegalStateException("AudioManager unavailable");
+        }
+        int min = minStreamVolume(audio, stream);
+        int max = audio.getStreamMaxVolume(stream);
+        int clamped = Math.max(min, Math.min(value, max));
+        audio.setStreamVolume(stream, clamped, 0);
+        JSONObject obj = new JSONObject();
+        obj.put("stream", streamName);
+        obj.put("level", audio.getStreamVolume(stream));
+        obj.put("min", min);
+        obj.put("max", max);
+        return obj;
+    }
+
+    public static JSONObject setRingerMode(Context context, String mode) throws Exception {
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) {
+            throw new IllegalStateException("AudioManager unavailable");
+        }
+        int target;
+        switch (mode == null ? "" : mode.trim().toLowerCase(Locale.ROOT)) {
+            case "normal":
+                target = AudioManager.RINGER_MODE_NORMAL;
+                break;
+            case "vibrate":
+                target = AudioManager.RINGER_MODE_VIBRATE;
+                break;
+            case "silent":
+                target = AudioManager.RINGER_MODE_SILENT;
+                break;
+            default:
+                throw new IllegalArgumentException("invalid ringer mode: " + mode);
+        }
+        audio.setRingerMode(target);
+        JSONObject obj = new JSONObject();
+        obj.put("ringerMode", readRingerMode(context));
+        return obj;
+    }
+
+    public static JSONObject setNightMode(Context context, String mode) throws Exception {
+        UiModeManager ui = (UiModeManager) context.getSystemService(Context.UI_MODE_SERVICE);
+        if (ui == null) {
+            throw new IllegalStateException("UiModeManager unavailable");
+        }
+        int target;
+        switch (mode == null ? "" : mode.trim().toLowerCase(Locale.ROOT)) {
+            case "yes":
+            case "dark":
+                target = UiModeManager.MODE_NIGHT_YES;
+                break;
+            case "no":
+            case "light":
+                target = UiModeManager.MODE_NIGHT_NO;
+                break;
+            case "auto":
+                target = UiModeManager.MODE_NIGHT_AUTO;
+                break;
+            default:
+                throw new IllegalArgumentException("invalid night mode: " + mode);
+        }
+        ui.setNightMode(target);
+        JSONObject obj = new JSONObject();
+        obj.put("nightMode", readNightMode(context));
+        return obj;
+    }
+
+    public static JSONObject getClipboard(Context context) throws Exception {
+        String text = readPrimaryClipText(context);
+        JSONObject obj = new JSONObject();
+        obj.put("text", text != null ? text : "");
+        return obj;
+    }
+
+    public static JSONObject setClipboard(Context context, String text) throws Exception {
+        String value = text != null ? text : "";
+        writePrimaryClipText(context, value);
+        JSONObject obj = new JSONObject();
+        obj.put("ok", true);
+        obj.put("text", value);
+        return obj;
+    }
+
+    private static JSONObject readBattery(Context context) throws Exception {
+        JSONObject obj = new JSONObject();
+        Intent battery = null;
+        try {
+            battery = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        } catch (Exception | LinkageError ignored) {
+            // Fall through to BatteryManager properties.
+        }
+        int level = battery != null ? battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) : -1;
+        int scale = battery != null ? battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1) : -1;
+        int status = battery != null ? battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1) : -1;
+        int plugged = battery != null ? battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) : 0;
+        int temp = battery != null ? battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE) : Integer.MIN_VALUE;
+        int voltage = battery != null ? battery.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) : -1;
+
+        BatteryManager bm = (BatteryManager) context.getSystemService(Context.BATTERY_SERVICE);
+        if ((level < 0 || scale <= 0) && bm != null) {
+            int cap = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            if (cap >= 0 && cap <= 100) {
+                level = cap;
+                scale = 100;
+            }
+        }
+        if (level >= 0 && scale > 0) {
+            obj.put("percent", Math.round((level * 100f) / scale));
+        } else {
+            obj.put("percent", JSONObject.NULL);
+        }
+        obj.put("charging", status == BatteryManager.BATTERY_STATUS_CHARGING);
+        obj.put("status", batteryStatusLabel(status));
+        obj.put("power", pluggedLabel(plugged));
+        if (temp != Integer.MIN_VALUE) {
+            obj.put("temperature", temp / 10.0);
+        }
+        if (voltage > 0) {
+            obj.put("voltageMv", voltage);
+        }
+        if (bm != null) {
+            int currentUa = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+            if (currentUa != Integer.MIN_VALUE && currentUa != 0) {
+                obj.put("currentMa", Math.round(currentUa / 1000.0));
+            }
+        }
+        return obj;
+    }
+
+    private static String batteryStatusLabel(int status) {
+        switch (status) {
+            case BatteryManager.BATTERY_STATUS_CHARGING:
+                return "充电中";
+            case BatteryManager.BATTERY_STATUS_DISCHARGING:
+                return "放电中";
+            case BatteryManager.BATTERY_STATUS_NOT_CHARGING:
+                return "未充电";
+            case BatteryManager.BATTERY_STATUS_FULL:
+                return "已充满";
+            default:
+                return "状态未知";
+        }
+    }
+
+    private static String pluggedLabel(int plugged) {
+        if (plugged == 0) {
+            return "未接电源";
+        }
+        StringBuilder sb = new StringBuilder();
+        if ((plugged & BatteryManager.BATTERY_PLUGGED_AC) != 0) appendPower(sb, "AC");
+        if ((plugged & BatteryManager.BATTERY_PLUGGED_USB) != 0) appendPower(sb, "USB");
+        if ((plugged & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0) appendPower(sb, "Wireless");
+        return sb.length() > 0 ? sb.toString() : "已接电源";
+    }
+
+    private static void appendPower(StringBuilder sb, String label) {
+        if (sb.length() > 0) {
+            sb.append(" / ");
+        }
+        sb.append(label);
+    }
+
+    private static boolean isInteractive(Context context) {
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isInteractive();
+    }
+
+    private static boolean isUnlocked(Context context) {
+        if (!isInteractive(context)) {
+            return false;
+        }
+        KeyguardManager km = (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
+        return km == null || !km.isKeyguardLocked();
+    }
+
+    @SuppressWarnings("deprecation")
+    private static JSONObject readWifi(Context context) throws Exception {
+        JSONObject obj = new JSONObject();
+        try {
+            WifiManager wm = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                boolean enabled = wm.isWifiEnabled();
+                obj.put("enabled", enabled);
+                WifiInfo info = enabled ? wm.getConnectionInfo() : null;
+                boolean connected = info != null && info.getNetworkId() != -1;
+                obj.put("connected", connected);
+                if (info != null) {
+                    String ssid = info.getSSID();
+                    if (ssid != null && !ssid.isEmpty() && !"<unknown ssid>".equals(ssid)) {
+                        if (ssid.startsWith("\"") && ssid.endsWith("\"") && ssid.length() >= 2) {
+                            ssid = ssid.substring(1, ssid.length() - 1);
+                        }
+                        obj.put("ssid", ssid);
+                    }
+                    if (info.getRssi() > -127) {
+                        obj.put("rssi", info.getRssi());
+                    }
+                }
+                return obj;
+            }
+        } catch (Exception | LinkageError ignored) {
+            // Best-effort fallback.
+        }
+        obj.put("enabled", JSONObject.NULL);
+        obj.put("connected", JSONObject.NULL);
+        return obj;
+    }
+
+    private static JSONObject readBluetooth(Context context) throws Exception {
+        JSONObject obj = new JSONObject();
+        JSONArray connected = new JSONArray();
+        try {
+            BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+            if (adapter != null) {
+                boolean enabled = adapter.isEnabled();
+                obj.put("enabled", enabled);
+                if (enabled) {
+                    Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                    if (bonded != null) {
+                        for (BluetoothDevice device : bonded) {
+                            if (device == null || !isBluetoothConnected(device)) {
+                                continue;
+                            }
+                            JSONObject item = new JSONObject();
+                            item.put("name", device.getName() != null ? device.getName() : device.getAddress());
+                            item.put("address", device.getAddress());
+                            int bat = bluetoothBatteryLevel(device);
+                            if (bat >= 0 && bat <= 100) {
+                                item.put("battery", bat);
+                            }
+                            connected.put(item);
+                        }
+                    }
+                }
+                obj.put("connectedDevices", connected);
+                return obj;
+            }
+        } catch (Exception | LinkageError ignored) {
+            // Permissions vary by OS build.
+        }
+        int setting = readGlobalInt(context, Settings.Global.BLUETOOTH_ON);
+        obj.put("enabled", setting == 1 ? true : setting == 0 ? false : JSONObject.NULL);
+        obj.put("connectedDevices", connected);
+        return obj;
+    }
+
+    private static boolean isBluetoothConnected(BluetoothDevice device) {
+        try {
+            Method m = BluetoothDevice.class.getMethod("isConnected");
+            return Boolean.TRUE.equals(m.invoke(device));
+        } catch (Exception | LinkageError ignored) {
+            return false;
+        }
+    }
+
+    private static int bluetoothBatteryLevel(BluetoothDevice device) {
+        try {
+            Method m = BluetoothDevice.class.getMethod("getBatteryLevel");
+            Object v = m.invoke(device);
+            return v instanceof Integer ? (Integer) v : -1;
+        } catch (Exception | LinkageError ignored) {
+            return -1;
+        }
+    }
+
+    private static JSONObject readBrightness(Context context) throws Exception {
+        JSONObject obj = new JSONObject();
+        int level = readSystemInt(context, Settings.System.SCREEN_BRIGHTNESS);
+        int mode = readSystemInt(context, Settings.System.SCREEN_BRIGHTNESS_MODE);
+        obj.put("level", level >= 0 && level <= 255 ? level : JSONObject.NULL);
+        obj.put("auto", mode == 1 ? true : mode == 0 ? false : JSONObject.NULL);
+        return obj;
+    }
+
+    private static JSONObject readVolumes(Context context) throws Exception {
+        JSONObject obj = new JSONObject();
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) {
+            return obj;
+        }
+        obj.put("music", streamInfo(audio, AudioManager.STREAM_MUSIC));
+        obj.put("ring", streamInfo(audio, AudioManager.STREAM_RING));
+        obj.put("notification", streamInfo(audio, AudioManager.STREAM_NOTIFICATION));
+        obj.put("alarm", streamInfo(audio, AudioManager.STREAM_ALARM));
+        obj.put("voiceCall", streamInfo(audio, AudioManager.STREAM_VOICE_CALL));
+        return obj;
+    }
+
+    private static JSONObject streamInfo(AudioManager audio, int stream) throws Exception {
+        JSONObject obj = new JSONObject();
+        obj.put("level", audio.getStreamVolume(stream));
+        obj.put("min", minStreamVolume(audio, stream));
+        obj.put("max", audio.getStreamMaxVolume(stream));
+        return obj;
+    }
+
+    private static int minStreamVolume(AudioManager audio, int stream) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                return audio.getStreamMinVolume(stream);
+            } catch (Exception | LinkageError ignored) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
+    private static int resolveStream(String name) {
+        switch (name == null ? "" : name.trim().toLowerCase(Locale.ROOT)) {
+            case "music":
+            case "media":
+                return AudioManager.STREAM_MUSIC;
+            case "ring":
+                return AudioManager.STREAM_RING;
+            case "notification":
+                return AudioManager.STREAM_NOTIFICATION;
+            case "alarm":
+                return AudioManager.STREAM_ALARM;
+            case "voicecall":
+            case "voice_call":
+            case "call":
+                return AudioManager.STREAM_VOICE_CALL;
+            default:
+                throw new IllegalArgumentException("unsupported audio stream: " + name);
+        }
+    }
+
+    private static String readRingerMode(Context context) {
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) {
+            return "unknown";
+        }
+        switch (audio.getRingerMode()) {
+            case AudioManager.RINGER_MODE_NORMAL:
+                return "normal";
+            case AudioManager.RINGER_MODE_VIBRATE:
+                return "vibrate";
+            case AudioManager.RINGER_MODE_SILENT:
+                return "silent";
+            default:
+                return "unknown";
+        }
+    }
+
+    private static String readNightMode(Context context) {
+        UiModeManager ui = (UiModeManager) context.getSystemService(Context.UI_MODE_SERVICE);
+        if (ui == null) {
+            return "unknown";
+        }
+        switch (ui.getNightMode()) {
+            case UiModeManager.MODE_NIGHT_YES:
+                return "yes";
+            case UiModeManager.MODE_NIGHT_NO:
+                return "no";
+            case UiModeManager.MODE_NIGHT_AUTO:
+                return "auto";
+            default:
+                return "unknown";
+        }
+    }
+
+    private static int readGlobalInt(Context context, String key) {
+        try {
+            return Settings.Global.getInt(context.getContentResolver(), key, -1);
+        } catch (Exception | LinkageError ignored) {
+            return -1;
+        }
+    }
+
+    private static int readSystemInt(Context context, String key) {
+        try {
+            return Settings.System.getInt(context.getContentResolver(), key, -1);
+        } catch (Exception | LinkageError ignored) {
+            return -1;
+        }
+    }
+
+    private static Object getClipboardService() throws ReflectiveOperationException {
+        Class<?> sm = Class.forName("android.os.ServiceManager");
+        IBinder binder = (IBinder) sm.getMethod("getService", String.class).invoke(null, "clipboard");
+        if (binder == null) {
+            throw new IllegalStateException("clipboard binder service unavailable");
+        }
+        Class<?> stub = Class.forName("android.content.IClipboard$Stub");
+        return stub.getMethod("asInterface", IBinder.class).invoke(null, binder);
+    }
+
+    private static String readPrimaryClipText(Context context) throws Exception {
+        ClipData clip = null;
+        try {
+            Object service = getClipboardService();
+            int userId = ContextBootstrap.currentUserId();
+            clip = invokeGetPrimaryClip(service, userId);
+        } catch (Exception | LinkageError ignored) {
+            // Fall back to Context ClipboardManager.
+        }
+        if (clip == null) {
+            try {
+                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip()) {
+                    clip = cm.getPrimaryClip();
+                }
+            } catch (Exception | LinkageError ignored) {
+                // Ignore fallback failure.
+            }
+        }
+        if (clip == null || clip.getItemCount() == 0) {
+            return "";
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(context);
+        return text != null ? text.toString() : "";
+    }
+
+    private static ClipData invokeGetPrimaryClip(Object service, int userId) throws Exception {
+        for (Method m : service.getClass().getMethods()) {
+            if (!"getPrimaryClip".equals(m.getName())) {
+                continue;
+            }
+            Class<?>[] p = m.getParameterTypes();
+            if (p.length == 1 && p[0] == String.class) {
+                return (ClipData) m.invoke(service, SHELL_PACKAGE);
+            }
+            if (p.length == 2 && p[0] == String.class && p[1] == int.class) {
+                return (ClipData) m.invoke(service, SHELL_PACKAGE, userId);
+            }
+            if (p.length == 3 && p[0] == String.class && p[1] == String.class && p[2] == int.class) {
+                return (ClipData) m.invoke(service, SHELL_PACKAGE, null, userId);
+            }
+            if (p.length == 4
+                    && p[0] == String.class
+                    && p[1] == String.class
+                    && p[2] == int.class
+                    && p[3] == int.class) {
+                return (ClipData) m.invoke(service, SHELL_PACKAGE, null, userId, 0);
+            }
+            if (p.length == 5
+                    && p[0] == String.class
+                    && p[1] == String.class
+                    && p[2] == int.class
+                    && p[3] == int.class
+                    && p[4] == boolean.class) {
+                return (ClipData) m.invoke(service, SHELL_PACKAGE, null, userId, 0, true);
+            }
+        }
+        return null;
+    }
+
+    private static void writePrimaryClipText(Context context, String text) throws Exception {
+        ClipData clip = ClipData.newPlainText("mugi", text);
+        try {
+            Object service = getClipboardService();
+            int userId = ContextBootstrap.currentUserId();
+            if (invokeSetPrimaryClip(service, clip, userId)) {
+                return;
+            }
+        } catch (Exception | LinkageError ignored) {
+            // Fall back to Context ClipboardManager.
+        }
+        ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) {
+            throw new IllegalStateException("clipboard service unavailable");
+        }
+        cm.setPrimaryClip(clip);
+    }
+
+    private static boolean invokeSetPrimaryClip(Object service, ClipData clip, int userId)
+            throws Exception {
+        for (Method m : service.getClass().getMethods()) {
+            if (!"setPrimaryClip".equals(m.getName())) {
+                continue;
+            }
+            Class<?>[] p = m.getParameterTypes();
+            if (p.length == 2 && p[0] == ClipData.class && p[1] == String.class) {
+                m.invoke(service, clip, SHELL_PACKAGE);
+                return true;
+            }
+            if (p.length == 3
+                    && p[0] == ClipData.class
+                    && p[1] == String.class
+                    && p[2] == int.class) {
+                m.invoke(service, clip, SHELL_PACKAGE, userId);
+                return true;
+            }
+            if (p.length == 4
+                    && p[0] == ClipData.class
+                    && p[1] == String.class
+                    && p[2] == String.class
+                    && p[3] == int.class) {
+                m.invoke(service, clip, SHELL_PACKAGE, null, userId);
+                return true;
+            }
+            if (p.length == 5
+                    && p[0] == ClipData.class
+                    && p[1] == String.class
+                    && p[2] == String.class
+                    && p[3] == int.class
+                    && p[4] == int.class) {
+                m.invoke(service, clip, SHELL_PACKAGE, null, userId, 0);
+                return true;
+            }
+            if (p.length == 6
+                    && p[0] == ClipData.class
+                    && p[1] == String.class
+                    && p[2] == String.class
+                    && p[3] == int.class
+                    && p[4] == int.class
+                    && p[5] == boolean.class) {
+                m.invoke(service, clip, SHELL_PACKAGE, null, userId, 0, true);
+                return true;
+            }
+        }
+        return false;
+    }
+}

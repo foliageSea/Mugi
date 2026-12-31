@@ -39,6 +39,12 @@ import {
   type AgentFileSearchResult,
   type AgentMediaScanResult,
 } from './agent.js'
+import {
+  WebUsbAgentDaemon,
+  type AgentControlState,
+  type AgentEventListener,
+  type AgentVolumeStream,
+} from './agent-daemon.js'
 import { fetchServerBinary, fetchServerDigest, type ServerSource } from './server.js'
 import {
   abortable,
@@ -165,6 +171,8 @@ export class WebUsbConnection {
   private closing?: Promise<void>
   private serverReady?: Promise<void>
   private appIconReady?: Promise<string>
+  private daemonReady?: Promise<WebUsbAgentDaemon>
+  private daemon?: WebUsbAgentDaemon
   private readonly lifetime = new AbortController()
   private sessions = new Set<WebUsbScrcpyChannels>()
   private powerOwners = new Set<string>()
@@ -543,6 +551,114 @@ export class WebUsbConnection {
     const normalized = storagePath(path)
     const raw = await this.runAgentText('media-scan', [normalized], signal, 10000, 64 << 10)
     return JSON.parse(raw) as AgentMediaScanResult
+  }
+
+  async ensureAgentDaemon(signal?: AbortSignal): Promise<WebUsbAgentDaemon> {
+    if (this.daemon && !this.daemon.isClosed) return this.daemon
+    const source = this.options.appIconSource
+    if (!source) throw new Error('未配置设备 Agent DEX')
+    const scope = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal
+    scope.throwIfAborted()
+    if (!this.daemonReady) {
+      this.daemonReady = (async () => {
+        const dexPath = await this.ensureAppIconHelper(source)
+        const daemon = await WebUsbAgentDaemon.start(
+          this.adb,
+          dexPath,
+          this.lifetime.signal,
+          () => {
+            if (this.daemon === daemon) this.daemon = undefined
+            this.daemonReady = undefined
+          },
+        )
+        this.daemon = daemon
+        return daemon
+      })().catch((error) => {
+        this.daemonReady = undefined
+        throw error
+      })
+    }
+    return abortable(this.daemonReady, scope)
+  }
+
+  async agentCall<T = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+    signal?: AbortSignal,
+    timeout = 12000,
+  ): Promise<T> {
+    const daemon = await this.ensureAgentDaemon(signal)
+    return daemon.call<T>(method, params, signal, timeout)
+  }
+
+  async subscribeAgentEvents(listener: AgentEventListener, signal?: AbortSignal) {
+    const daemon = await this.ensureAgentDaemon(signal)
+    return daemon.subscribe(listener)
+  }
+
+  async agentControlState(signal?: AbortSignal): Promise<AgentControlState> {
+    try {
+      return await this.agentCall<AgentControlState>('control-state', undefined, signal)
+    } catch {
+      const raw = await this.runAgentText('control-state', [], signal, 10000, 256 << 10)
+      return JSON.parse(raw) as AgentControlState
+    }
+  }
+
+  async setStreamVolume(
+    stream: string,
+    value: number,
+    signal?: AbortSignal,
+  ): Promise<AgentVolumeStream> {
+    try {
+      return await this.agentCall<AgentVolumeStream>('set-stream-volume', { stream, value }, signal)
+    } catch {
+      const raw = await this.runAgentText(
+        'set-stream-volume',
+        [stream, String(value)],
+        signal,
+        10000,
+        64 << 10,
+      )
+      return JSON.parse(raw) as AgentVolumeStream
+    }
+  }
+
+  async setRingerMode(mode: 'normal' | 'vibrate' | 'silent', signal?: AbortSignal) {
+    try {
+      return await this.agentCall<{ ringerMode: string }>('set-ringer-mode', { mode }, signal)
+    } catch {
+      const raw = await this.runAgentText('set-ringer-mode', [mode], signal, 10000, 64 << 10)
+      return JSON.parse(raw) as { ringerMode: string }
+    }
+  }
+
+  async setNightMode(mode: 'auto' | 'yes' | 'no', signal?: AbortSignal) {
+    try {
+      return await this.agentCall<{ nightMode: string }>('set-night-mode', { mode }, signal)
+    } catch {
+      const raw = await this.runAgentText('set-night-mode', [mode], signal, 10000, 64 << 10)
+      return JSON.parse(raw) as { nightMode: string }
+    }
+  }
+
+  async getClipboard(signal?: AbortSignal): Promise<string> {
+    try {
+      const res = await this.agentCall<{ text?: string }>('clipboard-get', undefined, signal)
+      return res.text ?? ''
+    } catch {
+      const raw = await this.runAgentText('clipboard-get', [], signal, 10000, 1 << 20)
+      const parsed = JSON.parse(raw) as { text?: string }
+      return parsed.text ?? ''
+    }
+  }
+
+  async setClipboard(text: string, signal?: AbortSignal): Promise<void> {
+    try {
+      await this.agentCall('clipboard-set', { text }, signal)
+    } catch {
+      await this.runAgentText('clipboard-set', [text], signal, 10000, 64 << 10)
+    }
   }
 
   async apps(signal?: AbortSignal): Promise<AndroidApp[]> {
@@ -954,6 +1070,7 @@ export class WebUsbConnection {
     this.closed = true
     this.lifetime.abort()
     this.closing = (async () => {
+      await this.daemon?.close().catch(() => {})
       await Promise.allSettled([...this.sessionCleanups].map((cleanup) => cleanup()))
       await Promise.allSettled([...this.sessions].map((s) => s.close()))
       await this.adb.close().catch(() => {})

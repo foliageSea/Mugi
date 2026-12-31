@@ -20,6 +20,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import DockIcon from '@/components/DockIcon.vue'
 import DockButton from '@/components/DockButton.vue'
 import DeviceControlCenter from '@/components/DeviceControlCenter.vue'
+import ClipboardPopover from '@/components/ClipboardPopover.vue'
 import {
   Dialog,
   DialogContent,
@@ -44,6 +45,7 @@ import { stopCastSession } from '@/services/castSessions'
 import type { MetricSample } from '@/services/metrics'
 import { operate, parseBatteryState, type BatteryState } from '@/services/workbench'
 import { useDesktop } from '@/composables/useDesktop'
+import { useDeviceAgent } from '@/composables/useDeviceAgent'
 import { useDockMagnification } from '@/composables/useDockMagnification'
 import { useDockPosition } from '@/composables/useDockPosition'
 import { useWallpaper } from '@/composables/useWallpaper'
@@ -96,7 +98,9 @@ const {
   loadCapabilities,
 } = useDesktop()
 const { theme } = useTheme()
-const themeToggleLabel = computed(() => (theme.value === 'light' ? '切换到深色模式' : '切换到亮色模式'))
+const themeToggleLabel = computed(() =>
+  theme.value === 'light' ? '切换到深色模式' : '切换到亮色模式',
+)
 function toggleTheme() {
   theme.value = theme.value === 'light' ? 'dark' : 'light'
 }
@@ -150,6 +154,8 @@ const controlContextKey = computed(() => String(controlContext.value))
 const controlsConnected = computed(
   () => connected.value && !!serial.value && !switchingTransport.value,
 )
+const { agentState, clipboardText, clipboardHistory, refreshClipboard, pushClipboard } =
+  useDeviceAgent(serial, controlsConnected)
 watch([serial, transport, connected, switchingTransport, webUsb], () => controlContext.value++, {
   flush: 'sync',
 })
@@ -244,6 +250,12 @@ const deviceTriggerLabel = computed(
   () => deviceName.value + (transport.value === 'webusb' ? ' · WebUSB' : ''),
 )
 const battery = ref<BatteryState | null>(null)
+watch(agentState, (next) => {
+  const b = next?.battery
+  if (b && typeof b.percent === 'number') {
+    battery.value = { percent: b.percent, status: b.status || '状态未知', charging: !!b.charging }
+  }
+})
 const batteryPercent = computed(() => battery.value?.percent ?? 0)
 const batteryLabel = computed(() =>
   battery.value?.percent === null || battery.value?.percent === undefined
@@ -500,6 +512,14 @@ onBeforeUnmount(() => {
           </svg>
           <span>{{ battery.percent }}%</span>
         </span>
+        <ClipboardPopover
+          :serial="serial"
+          :connected="controlsConnected"
+          :clipboard-text="clipboardText"
+          :history="clipboardHistory"
+          :refresh-clipboard="refreshClipboard"
+          :push-clipboard="pushClipboard"
+        />
         <Button
           variant="ghost"
           size="icon-sm"
@@ -516,6 +536,7 @@ onBeforeUnmount(() => {
           :context-key="controlContextKey"
           :connected="controlsConnected"
           :can-turn-off="deviceWindowRefs.length > 0"
+          :agent-state="agentState"
           :screen-action="topbarScreenAction"
           @reboot="deviceRebooted"
         />
@@ -618,11 +639,7 @@ onBeforeUnmount(() => {
           :data-vertical="dockVertical"
         >
           <div class="dock-track">
-            <DockButton
-              tooltip="应用启动器"
-              aria-label="应用启动器"
-              @click="launcherOpen = true"
-            >
+            <DockButton tooltip="应用启动器" aria-label="应用启动器" @click="launcherOpen = true">
               <DockIcon name="launcher" />
             </DockButton>
             <DockButton

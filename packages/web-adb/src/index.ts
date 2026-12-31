@@ -5,6 +5,7 @@ export type { Credential, CredentialStore, CredentialStoreOptions } from './cred
 export type { ServerSource } from './server.js'
 export * from './app-icons.js'
 export * from './agent.js'
+export * from './agent-daemon.js'
 export type * from './types.js'
 export { isWebUsbSerial, abortable, shellQuote } from './helpers.js'
 export * from './operations.js'

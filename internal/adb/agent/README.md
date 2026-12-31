@@ -28,6 +28,7 @@ CLASSPATH=/data/local/tmp/mugi/mugi-agent-<sha256>.dex app_process /system/bin d
 ```
 
 Supported subcommands:
+- `daemon`: persistent stdin/stdout NDJSON RPC + real-time event stream (`state`, `clipboard`) running inside one warm JVM.
 - `apps-list`: JSON list of all installed packages for the foreground user with localized labels, versions, SDK levels, install timestamps, APK sizes, and split counts.
 - `app-icons-batch <pkg1> [pkg2 ...]`: renders up to 64 icons in one ART process and outputs JSON `{ "icons": { "<pkg>": "<base64-png>" } }`.
 - `app-details <pkg>`: structured package metadata, APK paths & sizes, runtime permissions with granted state, and exported components.
@@ -35,6 +36,11 @@ Supported subcommands:
 - `files-search <path> <query> [limit]`: recursive search under `/sdcard`.
 - `thumbnail <path> [size]`: on-device thumbnail bytes (JPEG/PNG) for images, videos, and APKs.
 - `media-scan <path>`: invokes Android `MediaScannerConnection` so newly uploaded media shows up in Gallery immediately.
+- `control-state`: structured device control state (battery, unlock, Wi-Fi SSID, connected Bluetooth devices & battery, brightness, multi-stream volumes, ringer mode, night mode).
+- `set-stream-volume <stream> <value>`: adjusts `music`, `ring`, `notification`, `alarm`, or `voiceCall` stream volume.
+- `set-ringer-mode <normal|vibrate|silent>`: changes device ringer mode.
+- `set-night-mode <auto|yes|no>`: switches Android UI night mode.
+- `clipboard-get` / `clipboard-set <text>`: reads or writes primary device clipboard independently of scrcpy.
 
 ### Legacy Single-Icon Entry (`dev.mugi.icons.Main`)
 

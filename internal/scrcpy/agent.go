@@ -42,3 +42,31 @@ func (b *AdbBackend) AgentThumbnail(ctx context.Context, serial, remotePath stri
 func (b *AdbBackend) AgentMediaScan(ctx context.Context, serial, remotePath string) (*adb.AgentMediaScanResult, error) {
 	return b.Adb.AgentMediaScan(ctx, serial, remotePath)
 }
+
+func (b *AdbBackend) AgentControlState(ctx context.Context, serial string) (*adb.AgentControlState, error) {
+	return b.Adb.AgentControlState(ctx, serial)
+}
+
+func (b *AdbBackend) AgentSetStreamVolume(ctx context.Context, serial, stream string, value int) (*adb.AgentVolumeStream, error) {
+	return b.Adb.AgentSetStreamVolume(ctx, serial, stream, value)
+}
+
+func (b *AdbBackend) AgentSetRingerMode(ctx context.Context, serial, mode string) (string, error) {
+	return b.Adb.AgentSetRingerMode(ctx, serial, mode)
+}
+
+func (b *AdbBackend) AgentSetNightMode(ctx context.Context, serial, mode string) (string, error) {
+	return b.Adb.AgentSetNightMode(ctx, serial, mode)
+}
+
+func (b *AdbBackend) AgentGetClipboard(ctx context.Context, serial string) (string, error) {
+	return b.Adb.AgentGetClipboard(ctx, serial)
+}
+
+func (b *AdbBackend) AgentSetClipboard(ctx context.Context, serial, text string) error {
+	return b.Adb.AgentSetClipboard(ctx, serial, text)
+}
+
+func (b *AdbBackend) SubscribeAgentEvents(ctx context.Context, serial string) (<-chan adb.AgentEvent, func(), error) {
+	return b.Adb.SubscribeAgentEvents(ctx, serial)
+}

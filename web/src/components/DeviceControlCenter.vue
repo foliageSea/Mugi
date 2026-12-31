@@ -44,6 +44,13 @@ import {
   type DeviceControlState,
   type Operation,
 } from '@/services/workbench'
+import {
+  fetchAgentControlState,
+  setAgentNightMode,
+  setAgentRingerMode,
+  setAgentStreamVolume,
+  type AgentControlState,
+} from '@/services/agent'
 import ConfirmOperation from './ConfirmOperation.vue'
 
 type ScreenAction = 'wake' | 'off' | 'lock'
@@ -53,6 +60,7 @@ const props = defineProps<{
   contextKey: string
   connected: boolean
   canTurnOff: boolean
+  agentState?: AgentControlState | null
   screenAction: (action: ScreenAction, signal?: AbortSignal) => Promise<boolean>
 }>()
 const emit = defineEmits<{ reboot: [contextKey: string] }>()
@@ -126,6 +134,102 @@ const busyOperation = ref<Operation | ScreenAction>()
 const announcement = ref('')
 const reading = ref(false)
 const state = ref<DeviceControlState | null>(null)
+const localAgentState = ref<AgentControlState | null>(null)
+const activeAgentState = computed(() => localAgentState.value ?? props.agentState ?? null)
+const agentVolumeChannels = [
+  { key: 'ring', label: '铃声' },
+  { key: 'notification', label: '通知' },
+  { key: 'alarm', label: '闹钟' },
+] as const
+const ringerModes = [
+  { value: 'normal', label: '响铃' },
+  { value: 'vibrate', label: '振动' },
+  { value: 'silent', label: '静音' },
+] as const
+const nightModes = [
+  { value: 'auto', label: '自动' },
+  { value: 'no', label: '浅色' },
+  { value: 'yes', label: '深色' },
+] as const
+const agentBusy = ref(false)
+
+async function refreshAgentControl(signal?: AbortSignal) {
+  if (!props.connected || !props.serial) return
+  try {
+    const res = await fetchAgentControlState(props.serial, signal)
+    if (res && typeof res.sdk === 'number' && res.volumes && typeof res.volumes === 'object') {
+      localAgentState.value = res
+    }
+  } catch {
+    /* Optional enhancement; shell controls remain functional. */
+  }
+}
+
+async function updateStreamVolume(stream: string, value: number) {
+  if (!props.connected || !props.serial || agentBusy.value) return
+  agentBusy.value = true
+  try {
+    const updated = await setAgentStreamVolume(props.serial, stream, value)
+    if (activeAgentState.value) {
+      localAgentState.value = {
+        ...activeAgentState.value,
+        volumes: { ...activeAgentState.value.volumes, [stream]: updated },
+      }
+    }
+  } catch (cause) {
+    toast.error(`调整音量失败：${errorText(cause)}`)
+  } finally {
+    agentBusy.value = false
+  }
+}
+
+async function selectRingerMode(mode: 'normal' | 'vibrate' | 'silent') {
+  if (!props.connected || !props.serial || agentBusy.value) return
+  agentBusy.value = true
+  try {
+    const res = await setAgentRingerMode(props.serial, mode)
+    if (activeAgentState.value) {
+      localAgentState.value = {
+        ...activeAgentState.value,
+        ringerMode: res.ringerMode as AgentControlState['ringerMode'],
+      }
+    }
+  } catch (cause) {
+    toast.error(`切换响铃模式失败：${errorText(cause)}`)
+  } finally {
+    agentBusy.value = false
+  }
+}
+
+async function selectNightMode(mode: 'auto' | 'yes' | 'no') {
+  if (!props.connected || !props.serial || agentBusy.value) return
+  agentBusy.value = true
+  try {
+    const res = await setAgentNightMode(props.serial, mode)
+    if (activeAgentState.value) {
+      localAgentState.value = {
+        ...activeAgentState.value,
+        nightMode: res.nightMode as AgentControlState['nightMode'],
+      }
+    }
+  } catch (cause) {
+    toast.error(`切换深色模式失败：${errorText(cause)}`)
+  } finally {
+    agentBusy.value = false
+  }
+}
+
+watch(open, (visible) => {
+  if (visible && props.connected && props.serial) {
+    void refreshAgentControl()
+  }
+})
+watch(
+  () => props.contextKey,
+  () => {
+    localAgentState.value = null
+  },
+)
 const brightnessDraft = ref(50)
 function sliderBrightness(data: DeviceControlState | null) {
   const display = data?.displayBrightness
@@ -742,6 +846,102 @@ async function focusTitle(event: Event) {
               </AccordionTrigger>
             </AccordionHeader>
             <AccordionContent class="control-center-more-content">
+              <div
+                v-if="activeAgentState"
+                class="col-span-full mb-2 flex flex-col gap-2.5 rounded-lg border border-border/60 bg-background/40 p-2.5 text-xs"
+              >
+                <div
+                  v-if="
+                    activeAgentState.wifi?.ssid ||
+                    activeAgentState.bluetooth?.connectedDevices?.length
+                  "
+                  class="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground"
+                >
+                  <span v-if="activeAgentState.wifi?.ssid" class="rounded bg-muted px-1.5 py-0.5">
+                    Wi-Fi: {{ activeAgentState.wifi.ssid }}
+                  </span>
+                  <span
+                    v-for="bt in activeAgentState.bluetooth?.connectedDevices || []"
+                    :key="bt.address"
+                    class="rounded bg-muted px-1.5 py-0.5"
+                  >
+                    蓝牙: {{ bt.name }}{{ bt.battery != null ? ` (${bt.battery}%)` : '' }}
+                  </span>
+                </div>
+                <div class="flex flex-col gap-1.5">
+                  <div
+                    v-for="ch in agentVolumeChannels"
+                    :key="ch.key"
+                    class="flex items-center gap-2"
+                  >
+                    <span class="w-9 shrink-0 text-muted-foreground">{{ ch.label }}</span>
+                    <input
+                      v-if="activeAgentState.volumes?.[ch.key]"
+                      type="range"
+                      class="h-1.5 flex-1 accent-primary"
+                      :min="activeAgentState.volumes[ch.key]!.min"
+                      :max="activeAgentState.volumes[ch.key]!.max"
+                      :value="activeAgentState.volumes[ch.key]!.level"
+                      :disabled="agentBusy"
+                      :aria-label="`${ch.label}音量`"
+                      @change="
+                        updateStreamVolume(
+                          ch.key,
+                          Number(($event.target as HTMLInputElement).value),
+                        )
+                      "
+                    />
+                    <span
+                      v-if="activeAgentState.volumes?.[ch.key]"
+                      class="w-10 text-right tabular-nums"
+                    >
+                      {{ activeAgentState.volumes[ch.key]!.level }}/{{
+                        activeAgentState.volumes[ch.key]!.max
+                      }}
+                    </span>
+                  </div>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-muted-foreground">响铃模式</span>
+                  <div class="flex gap-1">
+                    <button
+                      v-for="m in ringerModes"
+                      :key="m.value"
+                      type="button"
+                      class="rounded px-2 py-0.5 text-[11px] transition-colors"
+                      :class="
+                        activeAgentState.ringerMode === m.value
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted hover:bg-muted/80'
+                      "
+                      :disabled="agentBusy"
+                      @click="selectRingerMode(m.value)"
+                    >
+                      {{ m.label }}
+                    </button>
+                  </div>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-muted-foreground">手机外观</span>
+                  <div class="flex gap-1">
+                    <button
+                      v-for="m in nightModes"
+                      :key="m.value"
+                      type="button"
+                      class="rounded px-2 py-0.5 text-[11px] transition-colors"
+                      :class="
+                        activeAgentState.nightMode === m.value
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted hover:bg-muted/80'
+                      "
+                      :disabled="agentBusy"
+                      @click="selectNightMode(m.value)"
+                    >
+                      {{ m.label }}
+                    </button>
+                  </div>
+                </div>
+              </div>
               <button
                 v-for="action in extraCommands"
                 :key="action.label"
